@@ -4,6 +4,8 @@
   // Firefox or Chrome: a few help texts differ (see .ffOnly / .crOnly in ui.css).
   if (location.protocol === 'moz-extension:') document.documentElement.classList.add('ff');
   var $ = function (id) { return document.getElementById(id); };
+  // The relay address as typed in section 1 (or the default).
+  function relayUrlValue() { return S.trimUrl($('relayUrl').value) || S.DEFAULTS.relayUrl; }
   var overlayId = '';
   var voices = []; // [{ id, name }] loaded from the chosen engine (VoiceStudio or SimpleVoice OBS)
   var knownModels = [{ id: 'tts-1-hd', name: 'tts-1-hd' }, { id: 'tts-1', name: 'tts-1' }];
@@ -163,13 +165,13 @@
       blankLabel: '- choose a voice -', source: function () { return voices; }
     });
     var speed = speedSelect(m.speed, 'default');
-    // Who may use it: everyone, or only subscribers (and the admin). The second choice needs the Rumble key.
+    // Who may use it: a level (everyone, subscribers, supporters, moderators, admin, channel owner), checked on Rumble.
     var who = document.createElement('select');
     who.className = 'who';
-    [['everyone', 'Everyone'], ['subs', 'Only subscribers (+ admin)']].forEach(function (o) {
-      var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; who.appendChild(op);
+    S.LEVELS.forEach(function (l) {
+      var op = document.createElement('option'); op.value = l.id; op.textContent = l.label; who.appendChild(op);
     });
-    who.value = m.access === 'subs' ? 'subs' : 'everyone';
+    who.value = S.normalizeLevel(m.access);
     who.addEventListener('change', function () { syncWho(); });
     row._voice = voice;
     row._model = m.model || ''; // a model typed for this command in an older version is kept as it was (it is not edited here any more)
@@ -191,20 +193,15 @@
     return row;
   }
 
-  // "Only subscribers" needs the Rumble key: without one the choice is grayed out (a row already set to it
-  // stays set, and is simply not used until a key is saved).
+  // A level other than "Everyone" works from the badges in the chat. The Rumble key makes it sure (it adds the
+  // subscriber list and the channel owner), so without it a short hint is shown.
   function syncWho() {
     var hasKey = !!S.cleanRumbleKey($('rumbleKey').value);
     document.querySelectorAll('#mappings .row').forEach(function (r) {
       var sel = r.querySelector('select.who');
-      var opt = sel.querySelector('option[value=subs]');
-      opt.disabled = !hasKey && sel.value !== 'subs';
-      sel.title = hasKey ? '' : 'Needs a Rumble Live Stream API key (below, under the list).';
       var st = r.querySelector('.rowStatus');
-      if (sel.value === 'subs' && !hasKey) {
-        st.className = 'rowStatus bad'; st.textContent = 'Only subscribers: needs the Rumble key (below). Until then this voice is not read.';
-      } else if (sel.value === 'subs') {
-        if (st.className.indexOf('bad') !== -1) { st.className = 'rowStatus muted'; st.textContent = ''; }
+      if (sel.value !== 'everyone' && !hasKey) {
+        if (st.className.indexOf('bad') === -1) { st.className = 'rowStatus muted'; st.textContent = 'Uses the badges in the chat. The Rumble key (below) makes this check sure.'; }
       } else if (/Rumble key/.test(st.textContent)) { st.className = 'rowStatus muted'; st.textContent = ''; }
     });
   }
@@ -216,14 +213,13 @@
       voiceName: row._voice.getName(),
       speed: row.querySelector('.speed').value.trim(),
       model: row._model,
-      access: row.querySelector('select.who').value === 'subs' ? 'subs' : 'everyone'
+      access: S.normalizeLevel(row.querySelector('select.who').value)
     };
   }
 
-  // ---- read the form ----------------------------------------------------------------------
-  // ---- section 4: read all chat ------------------------------------------------------------
+  // ---- section 5: read all chat ------------------------------------------------------------
   var allVoicePicker = null, allNamePicker = null, poolSel = {}, poolNames = {};
-  // The setups of both programs (sections 2, 3 and 4). The one on the page is `shownEngine`; its values are read from the page.
+  // The setups of both programs (sections 2, 3 and 5). The one on the page is `shownEngine`; its values are read from the page.
   var profiles = {}, shownEngine = 'voicestudio';
 
   function renderPool() {
@@ -311,13 +307,18 @@
   }
 
   // Shows only what the chosen engine needs. `changedByUser`: the voice list belongs to the other program now.
+  var sbOpenFor = null; // the engine the soundbite box was last opened or folded for
   function applyEngine(changedByUser) {
     var sv = curEngine() === 'simplevoice';
     document.body.classList.toggle('sv', sv);
+    // Soundbites only exist in SimpleVoice OBS: with VoiceStudio the section is folded and nothing in it can be used.
+    $('sbSet').disabled = !sv;
+    $('sbWhy').hidden = sv;
+    if (sbOpenFor !== sv) { $('sbBox').open = sv; sbOpenFor = sv; }
     document.querySelectorAll('.engName').forEach(function (el) { el.textContent = engName(); });
     showEngineAddress();
     if (changedByUser) {
-      // Each program keeps its own sections 2, 3 and 4: keep what is on the page for the old one, show the other one's.
+      // Each program keeps its own sections 2, 3 and 5: keep what is on the page for the old one, show the other one's.
       profiles[shownEngine] = S.profileOf(collect());
       shownEngine = curEngine();
       fillProfile(profiles[shownEngine]);
@@ -373,8 +374,8 @@
       seen[m.command] = true;
     }
     if (cfg.readAll) {
-      if (cfg.allVoiceMode === 'fixed' && !cfg.allVoice) return 'Read all chat: choose the fixed voice (section 4).';
-      if (cfg.allVoiceMode !== 'fixed' && !cfg.allVoices.length) return 'Read all chat: tick at least one voice for the randomizer (section 4).';
+      if (cfg.allVoiceMode === 'fixed' && !cfg.allVoice) return 'Read all chat: choose the fixed voice (section 5).';
+      if (cfg.allVoiceMode !== 'fixed' && !cfg.allVoices.length) return 'Read all chat: tick at least one voice for the randomizer (section 5).';
     }
     return '';
   }
@@ -409,7 +410,7 @@
   }
 
   function openRelayFolder() {
-    var relay = S.trimUrl($('relayUrl').value) || S.DEFAULTS.relayUrl;
+    var relay = relayUrlValue();
     var el = $('relayFolderStatus');
     fetch(relay + '/open-folder', { method: 'POST', headers: { 'X-Relay-Open': '1' } })
       .then(function (r) {
@@ -423,7 +424,7 @@
   }
 
   function checkRelay() {
-    var relay = S.trimUrl($('relayUrl').value) || S.DEFAULTS.relayUrl;
+    var relay = relayUrlValue();
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 2000);
     return fetch(relay + '/status?id=' + encodeURIComponent(overlayId), { signal: ctrl.signal })
@@ -539,7 +540,7 @@
 
   // A short unique command (max 8 characters) for a voice name.
   function uniqueCommand(name, used) {
-    var base = S.normalizeCommand(name).replace(/[^a-z0-9_\-]+/g, '').slice(0, S.MAX_COMMAND_CHARS) || 'voice';
+    var base = S.normalizeCommand(name).replace(/[^a-z0-9_-]+/g, '').slice(0, S.MAX_COMMAND_CHARS) || 'voice';
     if (!used[base]) return base;
     for (var n = 2; n < 1000; n++) {
       var suffix = String(n);
@@ -628,7 +629,7 @@
     });
   }
 
-  // The part of the page each program keeps for itself: sections 2 (speech defaults), 3 (commands), 4 (read all chat).
+  // The part of the page each program keeps for itself: sections 2 (speech defaults), 3 (commands), 5 (read all chat).
   function fillProfile(cfg) {
     $('modelPicker').textContent = '';
     modelPicker = Picker({ value: cfg.model, placeholder: 'model name', source: function () { return knownModels; } });
@@ -706,77 +707,6 @@
     });
   }
 
-  // ---- find the relay in the network ------------------------------------------------------
-  var scanCancelled = false, scanRunning = false;
-
-  function relayPort() {
-    try { var u = new URL(S.trimUrl($('relayUrl').value) || S.DEFAULTS.relayUrl); return u.port || (u.protocol === 'https:' ? '443' : '80'); } catch (e) { return '8787'; }
-  }
-
-  function showPortWarn() {
-    $('detectPortWarn').textContent = 'Detect looks only on port ' + relayPort() + ' (the port in the Relay address above). If the relay uses another port, set the same port in the Relay address first, or Detect will not find it.';
-  }
-
-  function useFound(e) {
-    $('relayUrl').value = 'http://' + e.host + ':' + e.port;
-    if (/simplevoice/i.test(e.name)) $('engine').value = 'simplevoice';
-    else if (/voicestudio/i.test(e.name)) $('engine').value = 'voicestudio';
-    applyEngine(true);
-    refreshObsUrl();
-    showEngineAddress();
-    setStatus($('saveStatus'), 'Relay address set to http://' + e.host + ':' + e.port + '. Not saved yet: click Save. The OBS URL above changed too: copy it into OBS.', 'muted');
-    window.scrollTo(0, 0);
-  }
-
-  function startScan() {
-    if (scanRunning) return;
-    var mode = (document.querySelector('input[name=scanMode]:checked') || {}).value || 'quick';
-    var net = $('scanNet').value;
-    if (mode === 'net' && !S.parseNet(net)) {
-      setStatus($('scanStatus'), 'Type the first three numbers of your network, for example 10.10.10. Only private networks (192.168.x.x, 10.x.x.x, 172.16-31.x.x) are searched.', 'bad');
-      return;
-    }
-    var port = relayPort();
-    var first = '';
-    try { first = new URL(S.trimUrl($('relayUrl').value)).hostname; } catch (e) { first = ''; }
-    var hosts = S.scanHosts(mode, { net: net, first: first });
-    scanRunning = true; scanCancelled = false;
-    $('scanStart').disabled = true; $('scanCancel').hidden = false;
-    $('scanResults').textContent = '';
-    var t0 = Date.now();
-    var wide = mode === 'wide';
-    S.scanForRelays(function (u, o) { return fetch(u, o); }, hosts, port, {
-      concurrency: wide ? 128 : 48, timeoutMs: wide ? 700 : 900,
-      isCancelled: function () { return scanCancelled; },
-      onProgress: function (d, t) {
-        if (d % 10 === 0 || d === t) setStatus($('scanStatus'), 'Searching on port ' + port + '... ' + d + ' of ' + t + ' addresses (' + Math.round(d * 100 / t) + '%).', 'muted');
-      },
-      onFound: function (e) {
-        var line = document.createElement('div');
-        line.className = 'found';
-        var txt = document.createElement('span');
-        txt.textContent = e.name + ' ' + e.version + ' at http://' + e.host + ':' + e.port + (S.listeningText(e) ? ' (listens on ' + S.listeningText(e) + ')' : '');
-        var b = document.createElement('button');
-        b.className = 'small'; b.textContent = 'Use this';
-        b.addEventListener('click', function () { useFound(e); });
-        line.append(txt, b);
-        $('scanResults').appendChild(line);
-      }
-    }).then(function (r) {
-      scanRunning = false;
-      $('scanStart').disabled = false; $('scanCancel').hidden = true;
-      var secs = Math.round((Date.now() - t0) / 1000);
-      if (r.cancelled) setStatus($('scanStatus'), 'Cancelled after ' + r.done + ' of ' + r.total + ' addresses. Found: ' + r.found.length + '.', 'muted');
-      else if (r.found.length) setStatus($('scanStatus'), 'Done in ' + secs + ' seconds. Found ' + r.found.length + ' relay' + (r.found.length > 1 ? 's' : '') + ' on port ' + port + ':', 'good');
-      else setStatus($('scanStatus'), 'Done in ' + secs + ' seconds (' + r.total + ' addresses on port ' + port + '). No relay found. Check: the relay is running, it listens on a network address (not "this PC only"), the port matches' + (mode === 'quick' ? ', and try "My own network" or "Search wider".' : '.'), 'bad');
-    });
-  }
-
-  $('scanStart').addEventListener('click', startScan);
-  $('scanCancel').addEventListener('click', function () { scanCancelled = true; setStatus($('scanStatus'), 'Cancelling...', 'muted'); });
-  $('relayUrl').addEventListener('input', showPortWarn);
-  showPortWarn();
-
   // ---- Rumble key -------------------------------------------------------------------------
   $('rumbleKey').addEventListener('input', syncWho);
   $('testKey').addEventListener('click', function () {
@@ -788,9 +718,464 @@
       chrome.runtime.sendMessage({ type: 'rumblecheck' }, function (r) {
         void chrome.runtime.lastError;
         if (r && r.ok) setStatus($('keyStatus'), 'The key works. Rumble lists ' + r.listed + ' subscriber(s)' + (r.total > r.listed ? ' of ' + r.total : '') + '. The admin account is ' + (r.admin ? '"' + r.admin + '"' : 'not given') + '.', 'good');
-        else setStatus($('keyStatus'), 'Saved, but the key did not work: ' + ((r && r.error) || 'no answer') + '. Voices set to subscribers are not read until it works.', 'bad');
+        else setStatus($('keyStatus'), 'Saved, but the key did not work: ' + ((r && r.error) || 'no answer') + '. Until it works, levels above Everyone only use the badges in the chat.', 'bad');
       });
     });
+  });
+
+
+  // ---- who may use a soundbite (saved at once, in its own place) ------------------------------
+  function loadClips() {
+    var relay = relayUrlValue();
+    setStatus($('clipStatus'), 'Asking the relay...', 'muted');
+    chrome.storage.local.get(['sbSubsOnly', 'sbLevels']).then(function (r) {
+      var levels = S.soundbiteLevels(r.sbSubsOnly, r.sbLevels);
+      return fetch(relay + '/v1/soundbites', { cache: 'no-store' }).then(function (res) {
+        if (!res.ok) throw new Error('The relay answered ' + res.status + '. Soundbites need SimpleVoice OBS 1.0.4 or newer.');
+        return res.json();
+      }).then(function (d) {
+        var names = (d.soundbites || []).map(function (e) { return String(e.name || ''); }).filter(Boolean);
+        var box = $('clipList');
+        box.textContent = '';
+        names.forEach(function (n) { box.appendChild(clipRow(n, levels)); });
+        gate();
+        setStatus($('clipStatus'), names.length ? names.length + ' soundbite(s) loaded.' : 'The relay has no soundbites yet. Add them in its control panel.', names.length ? 'good' : 'muted');
+      });
+    }).catch(function (e) { setStatus($('clipStatus'), 'Could not load: ' + (e && e.message ? e.message : 'no answer'), 'bad'); });
+  }
+  $('loadClips').addEventListener('click', function () {
+    var relay = relayUrlValue();
+    ensurePermissions([relay]).then(function (ok) {
+      if (!ok) { setStatus($('clipStatus'), 'Permission for the relay address was not given.', 'bad'); return; }
+      loadClips();
+    });
+  });
+
+
+  // ---- the pairing secret gates everything that adds, plays, renames or removes something on the relay --------
+  var hasSecret = false;
+  function lock(el, locked) { el.dataset.locked = locked ? '1' : ''; gate(); }
+  function gate() {
+    document.querySelectorAll('[data-secret]').forEach(function (el) { el.disabled = !hasSecret || el.dataset.locked === '1'; });
+    document.querySelectorAll('[data-needsecret]').forEach(function (el) { el.hidden = hasSecret; });
+  }
+  function secretChanged(v) { hasSecret = !!v; gate(); checkVoiceUpload(); }
+
+  // A call to the relay with the pairing secret. Fails with a readable message.
+  function relayCall(path, opts) {
+    return chrome.storage.local.get('sbPairSecret').then(function (r) {
+      if (!r.sbPairSecret) throw new Error('Enter and save the pairing secret first.');
+      opts = opts || {};
+      opts.headers = Object.assign({ Authorization: 'Bearer ' + r.sbPairSecret }, opts.headers || {});
+      opts.cache = 'no-store';
+      return fetch(relayUrlValue() + path, opts);
+    });
+  }
+  function relayJson(path, opts) {
+    return relayCall(path, opts).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (d) {
+        if (res.status === 404 && !d.error) throw new Error('This needs a newer SimpleVoice OBS (1.0.6 or newer).');
+        if (res.status === 401) throw new Error('The relay does not accept the pairing secret. Copy it again from its control panel.');
+        if (!res.ok || d.ok === false) throw new Error(d.error || ('The relay answered ' + res.status + '.'));
+        return d;
+      });
+    });
+  }
+  function postJson(path, body) {
+    return relayJson(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  }
+  function withRelay(fn, st) {
+    return ensurePermissions([relayUrlValue()]).then(function (ok) {
+      if (!ok) throw new Error('Permission for the relay address was not given.');
+      return fn();
+    }).catch(function (e) { setStatus(st, (e && e.message) ? e.message : 'no answer', 'bad'); });
+  }
+  function errText(e) { return e && e.message ? e.message : 'no answer'; }
+
+  // ---- one soundbite in the list: level, play test, rename, remove ---------------------------------
+  var clipAudio = null;
+  function clipRow(n, levels) {
+    var row = document.createElement('div');
+    row.className = 'row-line';
+    row.style.margin = '4px 0';
+    var name = document.createElement('span');
+    name.textContent = ':' + n + ':';
+    name.style.minWidth = '12em';
+    var sel = document.createElement('select');
+    sel.style.width = 'auto';
+    S.LEVELS.forEach(function (l) {
+      var op = document.createElement('option'); op.value = l.id; op.textContent = l.label; sel.appendChild(op);
+    });
+    sel.value = levels[n.toLowerCase()] || 'everyone';
+    sel.addEventListener('change', function () {
+      chrome.storage.local.get(['sbSubsOnly', 'sbLevels']).then(function (cur) {
+        var all = S.soundbiteLevels(cur.sbSubsOnly, cur.sbLevels);
+        all[n.toLowerCase()] = sel.value;
+        // saved as one map; "everyone" is written down too, so it also cancels the old subscriber list
+        return chrome.storage.local.set({ sbLevels: all, sbSubsOnly: [] });
+      }).then(function () { setStatus($('clipStatus'), 'Saved.', 'good'); });
+    });
+    var play = button('Play test', 'Plays the clip here, with its volume');
+    play.addEventListener('click', function () {
+      withRelay(function () {
+        return relayCall('/v1/soundbites/play?name=' + encodeURIComponent(n)).then(function (res) {
+          if (!res.ok) throw new Error(res.status === 401 ? 'The relay does not accept the pairing secret.' : 'The relay answered ' + res.status + '. Playing needs SimpleVoice OBS 1.0.6 or newer.');
+          return res.blob();
+        }).then(function (b) {
+          if (clipAudio) clipAudio.pause();
+          var url = URL.createObjectURL(b);
+          clipAudio = new Audio(url);
+          clipAudio.addEventListener('ended', function () { URL.revokeObjectURL(url); });
+          return clipAudio.play();
+        });
+      }, $('clipStatus'));
+    });
+    var rename = button('Rename');
+    rename.addEventListener('click', function () {
+      var inp = document.createElement('input');
+      inp.type = 'text'; inp.value = n; inp.maxLength = 44; inp.spellcheck = false; inp.style.width = '12em';
+      var ok = button('Save'), cancel = button('Cancel');
+      row.textContent = '';
+      row.append(inp, ok, cancel);
+      inp.focus();
+      cancel.addEventListener('click', function () { loadClips(); });
+      ok.addEventListener('click', function () {
+        var nn = inp.value.trim().replace(/^:|:$/g, '');
+        if (!S.soundbiteNameOk(nn)) { setStatus($('clipStatus'), 'The name may only have letters, digits, - and _ (1 to 40 characters).', 'bad'); return; }
+        withRelay(function () {
+          return postJson('/v1/soundbites/rename', { name: n, newName: nn }).then(function () {
+            return chrome.storage.local.get('sbLevels');
+          }).then(function (cur) {
+            return chrome.storage.local.set({ sbLevels: S.moveSoundbiteLevel(cur.sbLevels, n, nn) });
+          }).then(function () { setStatus($('clipStatus'), ':' + n + ': is now :' + nn + ':.', 'good'); return loadClips(); });
+        }, $('clipStatus')).then(function () { gate(); });
+      });
+    });
+    var del = button('Remove');
+    var armed = null;
+    del.addEventListener('click', function () {
+      if (!armed) {
+        del.textContent = 'Click again to remove';
+        armed = setTimeout(function () { armed = null; del.textContent = 'Remove'; }, 4000);
+        return;
+      }
+      clearTimeout(armed);
+      withRelay(function () {
+        return postJson('/v1/soundbites/delete', { name: n }).then(function () {
+          return chrome.storage.local.get('sbLevels');
+        }).then(function (cur) {
+          return chrome.storage.local.set({ sbLevels: S.moveSoundbiteLevel(cur.sbLevels, n, '') });
+        }).then(function () { setStatus($('clipStatus'), ':' + n + ': was removed.', 'good'); return loadClips(); });
+      }, $('clipStatus'));
+    });
+    [play, rename, del].forEach(function (b) { b.dataset.secret = ''; b.classList.add('small'); });
+    row.append(name, sel, play, rename, del);
+    return row;
+  }
+  function button(text, title) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    if (title) b.title = title;
+    return b;
+  }
+
+  // ---- add a voice from a recording (graphics card engine only) -------------------------------------
+  var VOICE_WAIT_MS = 120000;   // the relay has two minutes to write down the words
+  var draftTimer = null;
+  // The whole "Add a voice" block stays folded and unusable until the graphics card engine is ready (and the secret is saved).
+  function vcBox(usable) {
+    var box = $('vcBox');
+    box.classList.toggle('nogo', !usable);
+    if (!usable) box.open = false;
+    else if (!box.dataset.seen) { box.open = true; box.dataset.seen = '1'; }
+  }
+  function checkVoiceUpload() {
+    var info = $('vcInfo');
+    if (!hasSecret) { setStatus(info, '', ''); lock($('vcUpload'), false); vcBox(false); return Promise.resolve(); }
+    return relayJson('/v1/voices/upload').then(function (d) {
+      if (!d.available) setStatus(info, d.why || 'Voices cannot be added now.', 'muted');
+      else if (d.busy) setStatus(info, 'SimpleVoice OBS is still writing down the last recording.', 'muted');
+      else setStatus(info, 'The graphics card engine is ready.', 'good');
+      lock($('vcUpload'), !d.available || d.busy);
+      vcBox(!!d.available);
+    }).catch(function (e) {
+      vcBox(false);
+      setStatus(info, 'Could not ask the relay (' + errText(e) + ').', 'bad');
+      lock($('vcUpload'), true);
+    });
+  }
+  function showDraftResult(id, d) {
+    $('vcText').value = d.transcript || '';
+    $('vcReview').hidden = false;
+    $('vcReview').dataset.draft = id;
+    setStatus($('vcStatus'), d.note || 'The words were written down. Check them, then save the voice.', d.note ? 'muted' : 'good');
+  }
+  function endUpload() {
+    clearTimeout(draftTimer);
+    lock($('vcUpload'), false);
+    checkVoiceUpload();
+  }
+  function pollDraft(id, started) {
+    var st = $('vcStatus');
+    relayJson('/v1/voices/draft/state?draft=' + id).then(function (d) {
+      if (d.state === 'done') { showDraftResult(id, d); endUpload(); return; }
+      if (Date.now() - started > VOICE_WAIT_MS) {
+        setStatus(st, 'Timeout: SimpleVoice OBS did not finish within 2 minutes. If it is still working, wait and try again later.', 'bad');
+        endUpload();
+        return;
+      }
+      draftTimer = setTimeout(function () { pollDraft(id, started); }, 1500);
+    }).catch(function (e) { setStatus(st, 'Could not follow the recording: ' + errText(e), 'bad'); endUpload(); });
+  }
+  $('vcUpload').addEventListener('click', function () {
+    var st = $('vcStatus');
+    var file = $('vcFile').files[0];
+    var name = $('vcName').value.trim();
+    if (!file) { setStatus(st, 'Choose a recording.', 'bad'); return; }
+    if (file.size > S.MAX_UPLOAD_BYTES) { setStatus(st, 'The recording is larger than 50 MB.', 'bad'); return; }
+    if (!name) { setStatus(st, 'Type a name for the voice.', 'bad'); return; }
+    $('vcReview').hidden = true;
+    withRelay(function () {
+      lock($('vcUpload'), true);
+      var fd = new FormData();
+      fd.append('audio', file);
+      setStatus(st, 'Sending...', 'muted');
+      return relayJson('/v1/voices/draft', { method: 'POST', body: fd }).then(function (d) {
+        setStatus(st, 'Sent. SimpleVoice OBS is writing down the words (up to 2 minutes)...', 'muted');
+        pollDraft(d.draft, Date.now());
+      }).catch(function (e) { setStatus(st, 'Could not send it: ' + errText(e), 'bad'); endUpload(); });
+    }, st);
+  });
+  $('vcSave').addEventListener('click', function () {
+    var st = $('vcStatus');
+    var id = $('vcReview').dataset.draft;
+    var name = $('vcName').value.trim();
+    if (!name) { setStatus(st, 'Type a name for the voice.', 'bad'); return; }
+    withRelay(function () {
+      return postJson('/v1/voices/save', { draft: id, name: name, transcript: $('vcText').value.trim() }).then(function () {
+        setStatus(st, 'Voice "' + name + '" saved. Click "Load voices" in section 3 to use it.', 'good');
+        $('vcReview').hidden = true;
+        $('vcFile').value = '';
+        $('vcName').value = '';
+      });
+    }, st);
+  });
+  $('vcDiscard').addEventListener('click', function () {
+    var id = $('vcReview').dataset.draft;
+    $('vcReview').hidden = true;
+    setStatus($('vcStatus'), 'Discarded.', 'muted');
+    withRelay(function () { return postJson('/v1/voices/discard', { draft: id }); }, $('vcStatus'));
+  });
+
+  // ---- add a soundbite from the emotes of a Rumble chat ---------------------------------------
+  var SUB_BADGE = 'https://rumble.com/i/badges/locals_48.png';
+  var chosenEmote = null;
+
+  function showEmotes(groups) {
+    var list = $('emoteList');
+    list.textContent = '';
+    groups.forEach(function (g) {
+      var head = document.createElement('div');
+      head.className = 'grp';
+      head.textContent = g.sitewide ? 'Rumble emotes (on every channel)' : g.channel + ': channel emotes';
+      list.appendChild(head);
+      g.emotes.forEach(function (e) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.setAttribute('role', 'option');
+        var img = document.createElement('img');
+        img.className = 'em';
+        img.alt = '';
+        img.src = e.file;
+        b.appendChild(img);
+        b.appendChild(document.createTextNode(e.name));
+        if (e.subsOnly) {
+          var badge = document.createElement('img');
+          badge.className = 'sub';
+          badge.alt = 'subscribers only';
+          badge.title = 'Subscribers only';
+          badge.src = SUB_BADGE;
+          b.appendChild(badge);
+        }
+        if (!S.soundbiteNameOk(e.name)) {
+          b.disabled = true;
+          b.title = 'This name has characters a soundbite cannot have.';
+        }
+        b.addEventListener('click', function () {
+          chosenEmote = e;
+          $('emoteTyped').value = e.name;
+          $('emoteBtn').textContent = ':' + e.name + ':' + (e.subsOnly ? '  (subscribers only)' : '');
+          list.hidden = true;
+          $('emoteBtn').setAttribute('aria-expanded', 'false');
+        });
+        list.appendChild(b);
+      });
+    });
+  }
+
+  $('emoteBtn').addEventListener('click', function () {
+    var list = $('emoteList');
+    list.hidden = !list.hidden;
+    $('emoteBtn').setAttribute('aria-expanded', String(!list.hidden));
+  });
+
+  // The address in the box: what it is and the page to read. Shows why when nothing can be read.
+  function emoteSourceOrExplain() {
+    var src = S.emoteSource($('chatUrl').value);
+    chosenEmote = null;
+    $('emoteBtn').textContent = 'Choose an emote';
+    $('emotePick').hidden = true;
+    var st = $('emoteStatus');
+    if (src.platform === 'twitch') { setStatus(st, 'Twitch only gives its emote list to apps with a Twitch login, so it cannot be read here. Type the emote name below.', 'muted'); return null; }
+    if (src.platform === 'kick') { setStatus(st, 'Kick gives no emote list that the extension can read. Type the emote name below.', 'muted'); return null; }
+    if (!src.url) { setStatus(st, 'Paste the full address of the stream or of its chat popout (Rumble or YouTube), or type the emote name below.', 'bad'); return null; }
+    return src;
+  }
+  function parseFor(platform, html) { return platform === 'youtube' ? S.parseYouTubeEmoji(html) : S.parseEmoteGroups(html); }
+
+  $('loadEmotes').addEventListener('click', function () {
+    var src = emoteSourceOrExplain();
+    if (!src) return;
+    setStatus($('emoteStatus'), 'Reading the chat page...', 'muted');
+    fetch(src.url, { credentials: 'include', cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('The site answered ' + res.status);
+      return res.text();
+    }).then(function (html) {
+      var r = parseFor(src.platform, html);
+      if (r.error) throw new Error(r.error);
+      emotesFromGroups(r.groups);
+    }).catch(function (e) {
+      setStatus($('emoteStatus'), 'Could not read the emotes (' + (e && e.message ? e.message : 'no answer') + '). Make sure it is the full, correct address of the stream or of its chat popout. If the site refuses (a security check), click "Open in a tab": the address opens in a tab where you can pass the check, and the emotes are read from there. You can always type the emote name below.', 'bad');
+    });
+  });
+
+  // "Open in a tab": the address is opened as a normal page (Rumble's security check, if any, is passed there by the
+  // person), and the Rumble page reader that runs in it sends the emote list back. Works when a plain request is refused.
+  var emoteWait = null;
+  function emotesFromGroups(groups) {
+    var named = groups.filter(function (g) { return !g.sitewide; }).map(function (g) { return g.channel; });
+    $('emoteChannel').textContent = named.length ? named.join(', ') : '(no channel name on this page)';
+    showEmotes(groups);
+    $('emotePick').hidden = false;
+    var n = groups.reduce(function (a, g) { return a + g.emotes.length; }, 0);
+    setStatus($('emoteStatus'), n + ' emotes found. Check that the channel name is the one you meant.', 'good');
+  }
+  $('openEmotes').addEventListener('click', function () {
+    var src = emoteSourceOrExplain();
+    if (!src) return;
+    if (emoteWait) { clearTimeout(emoteWait.timer); emoteWait = null; }
+    var started = Date.now();
+    chrome.tabs.create({ url: src.url, active: true }).then(function (tab) {
+      setStatus($('emoteStatus'), 'A tab was opened. If the site asks you to confirm that you are human, do it there. The emotes are read as soon as the chat page has loaded; the tab closes by itself then.', 'muted');
+      emoteWait = { tab: tab.id, started: started, timer: setTimeout(function () {
+        emoteWait = null;
+        setStatus($('emoteStatus'), 'Nothing arrived yet. Finish the check in the tab, or make sure the address is the full, correct stream or chat popout address (on YouTube, members-only emoji only show when you are signed in). Then click "Open in a tab" again.', 'bad');
+      }, 120000) };
+    }).catch(function (e) { setStatus($('emoteStatus'), 'Could not open a tab: ' + (e && e.message ? e.message : 'no answer'), 'bad'); });
+  });
+  chrome.storage.onChanged.addListener(function (changes, area) {
+    var c = area === 'local' && changes.emoteList && changes.emoteList.newValue;
+    if (!c || !emoteWait || c.tab !== emoteWait.tab || c.at < emoteWait.started) return;
+    clearTimeout(emoteWait.timer);
+    var tab = emoteWait.tab;
+    emoteWait = null;
+    emotesFromGroups(c.groups);
+    chrome.tabs.remove(tab).catch(function () {});
+  });
+
+  $('sbAdd').addEventListener('click', function () {
+    var relay = relayUrlValue();
+    var file = $('sbFile').files[0];
+    var st = $('sbAddStatus');
+    var typed = $('emoteTyped').value.trim().replace(/^:|:$/g, '');
+    if (!typed) { setStatus(st, 'Choose an emote or type its name.', 'bad'); return; }
+    if (!S.soundbiteNameOk(typed)) { setStatus(st, 'The name may only have letters, digits, - and _ (1 to 40 characters).', 'bad'); return; }
+    if (!file) { setStatus(st, 'Choose a sound file.', 'bad'); return; }
+    if (file.size > S.MAX_UPLOAD_BYTES) { setStatus(st, 'The sound file is larger than 50 MB.', 'bad'); return; }
+    var emote = { name: typed, subsOnly: !!(chosenEmote && chosenEmote.subsOnly && chosenEmote.name.toLowerCase() === typed.toLowerCase()) };
+    ensurePermissions([relay]).then(function (ok) {
+      if (!ok) { setStatus(st, 'Permission for the relay address was not given.', 'bad'); return; }
+      return chrome.storage.local.get('sbPairSecret').then(function (r) {
+        if (!r.sbPairSecret) { setStatus(st, 'Enter and save the pairing secret first (at the top).', 'bad'); return; }
+        var fd = new FormData();
+        fd.append('name', emote.name);
+        fd.append('volume', $('sbVol').value);
+        fd.append('audio', file);
+        setStatus(st, 'Sending...', 'muted');
+        return fetch(relay + '/v1/soundbites/add', { method: 'POST', headers: { Authorization: 'Bearer ' + r.sbPairSecret }, body: fd }).then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (d) {
+            if (!res.ok || !d.ok) throw new Error(d.error || ('The relay answered ' + res.status + '. Soundbites from the extension need a newer SimpleVoice OBS.'));
+            return emote.subsOnly ? chrome.storage.local.get(['sbSubsOnly', 'sbLevels']).then(function (cur) {
+              var all = S.soundbiteLevels(cur.sbSubsOnly, cur.sbLevels);
+              all[emote.name.toLowerCase()] = 'subs';
+              return chrome.storage.local.set({ sbLevels: all, sbSubsOnly: [] });
+            }) : null;
+          });
+        }).then(function () {
+          setStatus(st, ':' + emote.name + ': added' + (emote.subsOnly ? ' (set to subscribers only)' : '') + '.', 'good');
+          $('sbFile').value = '';
+          loadClips();
+        });
+      });
+    }).catch(function (e) { setStatus(st, 'Could not add it: ' + (e && e.message ? e.message : 'no answer'), 'bad'); });
+  });
+
+  function testSecret(relay, secret, st) {
+    setStatus(st, 'Testing...', 'muted');
+    return fetch(relay + '/v1/soundbites/pair', { headers: { Authorization: 'Bearer ' + secret }, cache: 'no-store' }).then(function (res) {
+      if (res.status === 401) { setStatus(st, 'Saved, but the relay does not accept this secret. Copy it again from the control panel.', 'bad'); return false; }
+      if (!res.ok) { setStatus(st, 'Saved, but the relay answered ' + res.status + '. Soundbites from the extension need a newer SimpleVoice OBS.', 'bad'); return false; }
+      setStatus(st, 'Saved. The relay accepts this secret.', 'good');
+      return true;
+    });
+  }
+  $('savePair').addEventListener('click', function () {
+    var typed = $('pairSecret').value.trim();
+    var st = $('pairStatus');
+    var code = S.parsePairCode(typed);
+    if (/^SVOBS1-/.test(typed) && !code) { setStatus(st, 'This pairing code is damaged. Copy it again from the control panel.', 'bad'); return; }
+    var secret = code ? code.secret : typed;
+    if (!secret) { setStatus(st, 'Enter the secret or the pairing code first.', 'bad'); return; }
+    if (code) { $('relayUrl').value = code.address; $('engine').value = 'simplevoice'; applyEngine(true); showEngineAddress(); refreshObsUrl(); }
+    var relay = code ? code.address : relayUrlValue();
+    ensurePermissions([relay]).then(function (ok) {
+      if (!ok) { setStatus(st, 'Permission for the relay address was not given.', 'bad'); return; }
+      return chrome.storage.local.set({ sbPairSecret: secret }).then(function () {
+        if (code) { $('pairSecret').value = secret; return save(); }
+      }).then(function () {
+        return testSecret(relay, secret, st);
+      }).then(function (good) {
+        if (code && good) { setStatus(st, 'Connected. The relay accepts the secret; loading voices and soundbites.', 'good'); loadVoices(); loadClips(); }
+      });
+    }).catch(function (e) { setStatus(st, 'Saved, but the relay could not be reached: ' + (e && e.message ? e.message : 'no answer'), 'bad'); });
+  });
+  $('forgetPair').addEventListener('click', function () {
+    chrome.storage.local.remove('sbPairSecret').then(function () {
+      $('pairSecret').value = '';
+      setStatus($('pairStatus'), 'Secret removed. The address and the other settings are unchanged.', 'muted');
+    });
+  });
+  // spam limits of the soundbites: saved as soon as a number changes
+  chrome.storage.local.get('sbLimits').then(function (r) {
+    var l = S.soundbiteLimits(r.sbLimits);
+    $('sbClip').value = l.clip; $('sbGap').value = l.gap;
+  });
+  ['sbClip', 'sbGap'].forEach(function (id) {
+    $(id).addEventListener('change', function () {
+      var l = S.soundbiteLimits({ clip: $('sbClip').value, gap: $('sbGap').value });
+      $('sbClip').value = l.clip; $('sbGap').value = l.gap;
+      chrome.storage.local.set({ sbLimits: l }).then(function () {
+        setStatus($('limStatus'), 'Saved.' + (l.clip === 20 && l.gap === 10 ? '' : ' Not the recommended values (20 and 10).'), l.clip === 20 && l.gap === 10 ? 'good' : 'muted');
+      });
+    });
+  });
+  chrome.storage.local.get('sbPairSecret').then(function (r) {
+    if (r.sbPairSecret) $('pairSecret').value = r.sbPairSecret;
+    secretChanged(r.sbPairSecret);
+  });
+  chrome.storage.onChanged.addListener(function (changes, area) {
+    if (area === 'local' && changes.sbPairSecret) secretChanged(changes.sbPairSecret.newValue);
   });
 
   // ---- startup ----------------------------------------------------------------------------

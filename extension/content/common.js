@@ -17,7 +17,7 @@
     /*
      * opts: {
      *   platform, containerSelector, messageSelector,
-     *   extract(el) -> { id, user, text } | null
+     *   extract(el) -> { id, user, text, badges? } | null
      * }
      */
     start: function (opts) {
@@ -66,7 +66,7 @@
         });
       } catch (e) { /* extension reloaded */ }
       function hasEmote(text) {
-        var re = /:([A-Za-z0-9_-]{1,40}):/g, m;
+        var re = /:((?:[rR]\+)?[A-Za-z0-9_-]{1,40}):/g, m;  // r+ is how Rumble writes its own emotes
         while ((m = re.exec(text))) { if (emoteNames[m[1].toLowerCase()]) return true; }
         return false;
       }
@@ -100,7 +100,7 @@
           if (elSig.get(el) === sig) return;
           elSig.set(el, sig);
           seenCount++;
-          var text = String(info.text).replace(/[​-‍﻿]/g, '').trim();
+          var text = String(info.text).replace(/[\u200b-\u200d\ufeff]/g, '').trim();
           var isBang = text.charAt(0) === '!';
           if (!isBang && !forwardAll && !hasEmote(text)) return;
           var firstOfKind = false;
@@ -119,7 +119,7 @@
           recent[key] = now;
           Object.keys(recent).forEach(function (k) { if (now - recent[k] > 10000) delete recent[k]; });
           info.text = text;
-          safeSend({ type: 'chat', platform: opts.platform, user: info.user || '', text: info.text, id: info.id || '' });
+          safeSend({ type: 'chat', platform: opts.platform, user: info.user || '', text: info.text, badges: info.badges || [], id: info.id || '' });
           if (firstOfKind) report();
         }, opts.settleMs || SETTLE_MS);
       }

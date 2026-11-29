@@ -9,7 +9,7 @@
     el.className = cls || '';
   }
 
-  // Without a relay of version 0.0.7 or newer the extension refuses to speak: say so loudly.
+  // Without a suitable relay (see background.js) the extension refuses to speak: say so loudly.
   function gateCheck(force) {
     var done = function (gate) {
       var bad = gate && gate.ok === false;
@@ -56,6 +56,17 @@
       var n = ((res.soundbites && res.soundbites.names) || []).length;
       var e = Object.keys(res.rumbleEmotes || {}).length;
       $('sbinfo').textContent = n + ' clip' + (n === 1 ? '' : 's') + (e ? ', ' + e + ' Rumble emote' + (e === 1 ? '' : 's') + ' known' : '');
+    });
+    chrome.storage.session.get('rumbleApi').then(function (res) {
+      var st = res.rumbleApi;
+      chrome.storage.local.get(['config', 'soundbites']).then(function (c) {
+        var hasKey = !!(c.config && c.config.rumbleKey);
+        var hasClips = !!(c.soundbites && c.soundbites.names && c.soundbites.names.length);
+        // Soundbites work best with the key, so the line stays visible (with a hint) while there are clips and no key.
+        $('rapiLine').hidden = !hasKey && !hasClips;
+        $('rapi').textContent = !hasKey ? 'no key: recommended for soundbites (Settings)'
+          : !st || Date.now() - st.at > 120000 ? 'waiting for a Rumble chat' : st.text;
+      });
     });
     chrome.storage.session.get('stats').then(function (res) {
       var st = res.stats || {};

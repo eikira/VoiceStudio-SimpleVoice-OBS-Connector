@@ -495,9 +495,6 @@ const rumbleData = (over) => Object.assign({
 test('subscribers: a mapping keeps its access, anything else becomes everyone', () => {
   const r = S.sanitizeConfig({ mappings: [{ command: 'a', voice: 'v', access: 'subs' }, { command: 'b', voice: 'v', access: 'weird' }, { command: 'c', voice: 'v' }] }, 'abcdefgh1234');
   assert.deepStrictEqual(r.config.mappings.map((m) => m.access), ['subs', 'everyone', 'everyone']);
-  assert.strictEqual(S.needsSubscriber({ access: 'subs' }), true);
-  assert.strictEqual(S.needsSubscriber({ access: 'everyone' }), false);
-  assert.strictEqual(S.needsSubscriber({}), false);
 });
 
 test('subscribers: the key is cleaned, never exported, and an import keeps the browser\'s own key', () => {
@@ -530,82 +527,10 @@ test('subscribers: groups: admin, subscriber, nobody', () => {
 });
 
 // ---- 0.3.0: finding the relay -------------------------------------------------------------------
-test('detect: only private networks, three numbers', () => {
-  assert.strictEqual(S.parseNet('10.10.10'), '10.10.10');
-  assert.strictEqual(S.parseNet('10.10.10.x'), '10.10.10');
-  assert.strictEqual(S.parseNet(' 192.168.5.0 '), '192.168.5');
-  assert.strictEqual(S.parseNet('172.16.3'), '172.16.3');
-  assert.strictEqual(S.parseNet('172.31.3'), '172.31.3');
-  assert.strictEqual(S.parseNet('172.32.3'), '');
-  assert.strictEqual(S.parseNet('20.1.1'), '', '20.x is not a private range');
-  assert.strictEqual(S.parseNet('8.8.8'), '');
-  assert.strictEqual(S.parseNet('192.168.1.5'), '192.168.1', 'a full address gives its network');
-  assert.strictEqual(S.parseNet('300.1.1'), '');
-  assert.strictEqual(S.parseNet('banana'), '');
-});
-
-test('detect: the address lists', () => {
-  const q = S.scanHosts('quick');
-  assert.strictEqual(q[0], '127.0.0.1');
-  assert.ok(q.includes('10.10.10.5') && q.includes('192.168.178.20') && q.includes('192.168.0.1'));
-  assert.ok(!q.includes('10.10.10.0') && !q.includes('10.10.10.255'));
-  assert.strictEqual(new Set(q).size, q.length, 'no address twice');
-  const n = S.scanHosts('net', { net: '10.20.30' });
-  assert.strictEqual(n.length, 1 + 254);
-  assert.strictEqual(S.scanHosts('net', { net: '20.1.1' }).length, 1, 'a not-private network adds nothing');
-  const w = S.scanHosts('wide');
-  assert.ok(w.includes('192.168.77.9') && w.includes('10.0.200.1') && w.includes('172.16.9.9'));
-  assert.ok(!w.includes('10.1.0.1') && !w.includes('172.20.0.1'));
-  assert.strictEqual(S.scanHosts('quick', { first: '192.168.1.50' })[0], '192.168.1.50', 'the address used now goes first');
-  S.scanHosts('wide').concat(q, n).forEach((h) => assert.ok(/^(127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h), h));
-});
-
-test('detect: finds relays by /info and ignores everything else', async () => {
-  const answers = {
-    '192.168.1.20': { ok: true, name: 'VoiceStudio OBS Connector Relay', version: '0.0.9', protocol: 2, listening: '192.168.1.20', adapter: 'Ethernet' },
-    '192.168.1.21': { ok: true, version: '0.0.8', protocol: 2 },
-    '192.168.1.22': { ok: true, version: '0.0.5' },
-    '192.168.1.23': { hello: 'router login page' }
-  };
-  const asked = [];
-  const fake = (url) => {
-    const host = /http:\/\/([^:]+):(\d+)\/info$/.exec(url);
-    asked.push(url);
-    if (!host || host[2] !== '8787') return Promise.reject(new Error('bad url'));
-    const d = answers[host[1]];
-    return d ? Promise.resolve({ ok: true, json: () => Promise.resolve(d) }) : Promise.reject(new Error('refused'));
-  };
-  let progress = 0;
-  const r = await S.scanForRelays(fake, S.scanHosts('net', { net: '192.168.1' }), 8787, { onProgress: () => { progress++; } });
-  assert.strictEqual(r.done, 255);
-  assert.strictEqual(progress, 255);
-  assert.deepStrictEqual(r.found.map((f) => f.host).sort(), ['192.168.1.20', '192.168.1.21']);
-  const f = r.found.find((x) => x.host === '192.168.1.20');
-  assert.strictEqual(f.name, 'VoiceStudio OBS Connector Relay');
-  assert.strictEqual(S.listeningText(f), '192.168.1.20 (Ethernet)');
-  assert.strictEqual(r.found.find((x) => x.host === '192.168.1.21').name, 'Relay (older version)');
-  assert.ok(asked.every((u) => u.endsWith(':8787/info')), 'only /info on the chosen port');
-  // another port: not found
-  assert.strictEqual((await S.scanForRelays(fake, ['192.168.1.20'], 9000, {})).found.length, 0);
-});
-
-test('detect: can be cancelled', async () => {
-  let n = 0, cancel = false;
-  const fake = () => { n++; if (n === 5) cancel = true; return Promise.reject(new Error('no')); };
-  const r = await S.scanForRelays(fake, S.scanHosts('wide'), 8787, { concurrency: 2, isCancelled: () => cancel });
-  assert.strictEqual(r.cancelled, true);
-  assert.ok(n < 20, 'stopped soon after the cancel, asked ' + n);
-});
-
 test('detect: the listening text', () => {
   assert.strictEqual(S.listeningText({ listening: '127.0.0.1' }), 'this PC only (127.0.0.1)');
   assert.strictEqual(S.listeningText({ listening: '192.168.1.5', adapter: 'Wi-Fi' }), '192.168.1.5 (Wi-Fi)');
   assert.strictEqual(S.listeningText({}), '');
-});
-
-test('detect: the address used now is only added when it is private', () => {
-  assert.ok(!S.scanHosts('quick', { first: '8.8.8.8' }).includes('8.8.8.8'));
-  assert.ok(!S.scanHosts('quick', { first: '20.1.2.3' }).includes('20.1.2.3'));
 });
 
 test('relay gate: the standalone VoiceStudio relay while SimpleVoice OBS is selected says so; messages name the address and both programs', () => {
@@ -620,7 +545,7 @@ test('relay gate: the standalone VoiceStudio relay while SimpleVoice OBS is sele
   const sv = S.relayGateMessage({ ok: false, reason: 'down', error: 'no answer', engine: 'simplevoice', url: 'http://127.0.0.1:8787' });
   assert.match(sv, /not reachable at http:\/\/127\.0\.0\.1:8787/);
   assert.match(sv, /Choose VoiceStudio/);
-  assert.match(sv, /Detect relay/);
+  assert.match(sv, /pairing code/);
   const vs = S.relayGateMessage({ ok: false, reason: 'down', error: 'no answer', engine: 'voicestudio', url: 'http://10.10.10.16:8787' });
   assert.match(vs, /not reachable at http:\/\/10\.10\.10\.16:8787/);
   assert.match(vs, /SimpleVoice OBS instead/);
@@ -648,9 +573,169 @@ test('soundbites: a message of only known emotes is a soundbite message', () => 
   assert.strictEqual(S.soundbiteOnly('12:30:45', names), false);
 });
 
-test('soundbites: hasSoundbite finds a known emote inside a longer message', () => {
-  assert.strictEqual(S.hasSoundbite('hello :choppa: friend', ['choppa']), true);
-  assert.strictEqual(S.hasSoundbite('hello :other: friend', ['choppa']), false);
-  assert.strictEqual(S.hasSoundbite('hello', ['choppa']), false);
-  assert.strictEqual(S.hasSoundbite(':a: :choppa:', ['choppa']), true);
+// ---- emote list of a Rumble chat page ----------------------------------------------------------
+const emotePage = [
+  '<html><script>var other={items:[{id:1,title:"nothing"}]};</script><script>RumbleChat(',
+  '"https://web7.rumble.com/chat/api", 451655570, 0,',
+  '{items:[{id:849307604,title:"Testchannel Emotes",channel_id:null,max_emotes:50,channel_picture:"https://x/y.jpeg",emotes:[',
+  '{name:"hello",is_subs_only:false,position:0,file:"https://x/a.png"},',
+  '{name:"VIP",is_subs_only:true,position:1,file:"https://x/b.gif"},',
+  '{name:"with space",is_subs_only:false,position:2,file:"https://x/c.png"}]},',
+  '{id:1881816,title:"Rumble Emotes",channel_id:null,max_emotes:50,emotes:[{name:"r+rumbleheart",is_subs_only:false,position:0,file:"https://x/d.gif"}]}]},',
+  '0, 0);</script></html>'
+].join('\n');
+
+test('parseEmoteGroups: reads the emote groups from a chat page, channel first, sitewide last', () => {
+  const r = S.parseEmoteGroups(emotePage);
+  assert.deepStrictEqual(r.groups.map((g) => [g.channel, g.sitewide, g.emotes.length]), [['Testchannel', false, 3], ['Rumble', true, 1]]);
+  assert.deepStrictEqual(r.groups[0].emotes[1], { name: 'VIP', subsOnly: true, file: 'https://x/b.gif' });
+  assert.strictEqual(r.groups[1].emotes[0].name, 'r+rumbleheart');
+});
+
+test('parseEmoteGroups: a page without a list, or with a broken one, gives an error and no groups', () => {
+  assert.ok(S.parseEmoteGroups('<html>Just a moment...</html>').error);
+  assert.ok(S.parseEmoteGroups('').error);
+  assert.ok(S.parseEmoteGroups('RumbleChat({items:[{id:5,title:"x",emotes:[{name:"a",}').error);
+});
+
+test('parseEmoteGroups: quotes and braces inside strings do not confuse it', () => {
+  const page = 'RumbleChat({items:[{id:1,title:"A } \\"b\\" Emotes",emotes:[{name:"x",is_subs_only:false,position:0,file:"u"}]}]})';
+  const r = S.parseEmoteGroups(page);
+  assert.strictEqual(r.groups[0].title, 'A } "b" Emotes');
+});
+
+test('emoteSource: which site an address is from, and the page to read', () => {
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource(' https://rumble.com/chat/popup/451655570 '))), { platform: 'rumble', url: 'https://rumble.com/chat/popup/451655570' });
+  assert.strictEqual(S.emoteSource('https://www.rumble.com/v5abc-title.html').platform, 'rumble');
+  const yt = 'https://www.youtube.com/live_chat?is_popout=1&v=dQw4w9WgXcQ';
+  for (const u of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5', 'https://youtu.be/dQw4w9WgXcQ', 'https://www.youtube.com/live/dQw4w9WgXcQ?feature=share', 'https://m.youtube.com/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/live_chat?v=dQw4w9WgXcQ&is_popout=1']) {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource(u))), { platform: 'youtube', url: yt }, u);
+  }
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource('https://www.youtube.com/@somechannel'))), { platform: 'youtube', url: '' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource('https://www.twitch.tv/somebody'))), { platform: 'twitch', url: '' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource('https://kick.com/somebody'))), { platform: 'kick', url: '' });
+  for (const bad of ['', 'rumble.com/chat/popup/1', 'http://rumble.com/x', 'https://evil.com/rumble.com', 'https://rumble.com.evil.com/x', 'https://notyoutube.com/watch?v=dQw4w9WgXcQ', 'javascript:alert(1)']) {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource(bad))), { platform: '', url: '' }, bad);
+  }
+});
+
+test('parseYouTubeEmoji: custom emoji from the start data of a live chat page', () => {
+  const data = { contents: { liveChatRenderer: { emojis: [
+    { emojiId: 'UCabc/xyz1', shortcuts: [':wave:', ':hi:'], isCustomEmoji: true, image: { thumbnails: [{ url: 'https://yt3.ggpht.com/a=s24', width: 24 }, { url: 'https://yt3.ggpht.com/a=s48', width: 48 }], accessibility: { accessibilityData: { label: 'wave' } } } },
+    { emojiId: 'UCabc/xyz2', isCustomEmoji: true, image: { thumbnails: [{ url: 'https://yt3.ggpht.com/b' }], accessibility: { accessibilityData: { label: ':Cheer:' } } } },
+    { emojiId: 'UCother/q', shortcuts: [':other:'], isCustomEmoji: true, image: { thumbnails: [{ url: 'https://yt3.ggpht.com/c' }] } },
+    { emojiId: 'UCabc/dup', shortcuts: [':WAVE:'], isCustomEmoji: true, image: { thumbnails: [{ url: 'https://yt3.ggpht.com/d' }] } },
+    { emojiId: '\u{1F642}', shortcuts: [':slightly_smiling_face:'], image: { thumbnails: [{ url: 'https://www.gstatic.com/x.svg' }] } },
+    { emojiId: 'UCabc/bad', shortcuts: [':nourl:'], isCustomEmoji: true, image: { thumbnails: [{ url: 'javascript:1' }] } }
+  ] } } };
+  const page = 'var a = 1; window["ytInitialData"] = ' + JSON.stringify(data) + ';</script>';
+  const r = S.parseYouTubeEmoji(page);
+  assert.ok(!r.error, r.error);
+  const plain = JSON.parse(JSON.stringify(r.groups));
+  assert.strictEqual(plain.length, 2);
+  assert.strictEqual(plain[0].channel, 'YouTube channel UCabc');
+  assert.deepStrictEqual(plain[0].emotes.map((e) => e.name), ['wave', 'Cheer']);
+  assert.strictEqual(plain[0].emotes[0].file, 'https://yt3.ggpht.com/a=s48');
+  assert.strictEqual(plain[1].channel, 'YouTube channel UCother');
+  assert.ok(S.parseYouTubeEmoji('nothing here').error);
+  assert.ok(S.parseYouTubeEmoji('ytInitialData = {"a":1};').error);
+  assert.ok(S.parseYouTubeEmoji('ytInitialData = {broken').error);
+});
+
+test('soundbiteNameOk: letters, digits, - and _, and the r+ of Rumble emotes, like the relay', () => {
+  for (const ok of ['hello', 'r+rumbleheart', 'A-b_9']) assert.ok(S.soundbiteNameOk(ok), ok);
+  for (const bad of ['', 'with space', 'a+b', 'r+', 'x'.repeat(41)]) assert.ok(!S.soundbiteNameOk(bad), bad);
+});
+
+test('levels: the ladder, the names of the badges and the soundbite levels', () => {
+  assert.deepStrictEqual(S.LEVELS.map((l) => l.id), ['everyone', 'subs', 'supporter', 'supporter-plus', 'supporter-plus-plus', 'moderator', 'admin', 'owner']);
+  assert.strictEqual(S.normalizeLevel('subs'), 'subs');
+  assert.strictEqual(S.normalizeLevel('nonsense'), 'everyone');
+  assert.strictEqual(S.normalizeLevel(undefined), 'everyone');
+  assert.strictEqual(S.badgeLevel(['whale-gray']), 2);
+  assert.strictEqual(S.badgeLevel(['whale-yellow', 'verified']), 3);
+  assert.strictEqual(S.badgeLevel(['Supporter++']), 4);
+  assert.strictEqual(S.badgeLevel(['Supporter+']), 3);
+  assert.strictEqual(S.badgeLevel(['moderator', 'whale-blue']), 5, 'the highest wins');
+  assert.strictEqual(S.badgeLevel(['verified']), 0);
+  assert.strictEqual(S.chatterRank([], 'admin'), 7);
+  assert.strictEqual(S.chatterRank(['admin'], 'subscriber'), 6);
+  assert.ok(S.levelAllows('subs', 5) && !S.levelAllows('moderator', 4) && S.levelAllows('everyone', 0));
+  assert.deepStrictEqual(S.soundbiteLevels(['A', 'b'], { B: 'moderator', c: 'everyone', A: 'weird' }), { b: 'moderator' });
+  assert.deepStrictEqual(S.soundbiteLevels(undefined, undefined), {});
+});
+
+test('levels: a voice keeps any known level and everything else becomes everyone', () => {
+  const r = S.sanitizeConfig({ mappings: [{ command: 'a', voice: 'v', access: 'moderator' }, { command: 'b', voice: 'v', access: 'supporter-plus-plus' }, { command: 'c', voice: 'v', access: 'x' }] }, 'abcdefgh1234');
+  assert.deepStrictEqual(r.config.mappings.map((m) => m.access), ['moderator', 'supporter-plus-plus', 'everyone']);
+});
+
+// Chrome refuses to load a content script that is not clean UTF-8 (a raw U+FFFF in a regular expression is
+// enough: "It isn't UTF-8 encoded"). So the files the manifest lists as content scripts hold only plain ASCII.
+test('content scripts: every file the manifest injects is plain ASCII', () => {
+  const fs = require('fs'), path = require('path');
+  const root = path.join(__dirname, '..', 'extension');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  const files = new Set();
+  manifest.content_scripts.forEach((cs) => cs.js.forEach((f) => files.add(f)));
+  assert.ok(files.has('lib/shared.js'));
+  for (const f of files) {
+    const bad = fs.readFileSync(path.join(root, f)).findIndex((b) => b > 127);
+    assert.strictEqual(bad, -1, f + ' has a non-ASCII character at byte ' + bad + ': write it as \\uXXXX');
+  }
+});
+
+test('chat reader: the pre-filter for emote names accepts the r+ names of Rumble', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'extension', 'content', 'common.js'), 'utf8');
+  const m = /var re = (\/.*\/g), m;/.exec(src);
+  assert.ok(m, 'pre-filter regular expression not found');
+  const re = eval(m[1]);
+  assert.strictEqual(re.exec('hi :r+rumbleheart: there')[1], 'r+rumbleheart');
+  re.lastIndex = 0;
+  assert.strictEqual(re.exec('hello :choppa:')[1], 'choppa');
+});
+
+test('moveSoundbiteLevel moves, drops and never changes the original', () => {
+  const lv = { choppa: 'subs', other: 'moderator' };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.moveSoundbiteLevel(lv, 'Choppa', 'Boom'))), { boom: 'subs', other: 'moderator' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.moveSoundbiteLevel(lv, 'choppa', ''))), { other: 'moderator' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.moveSoundbiteLevel(lv, 'nope', 'x'))), lv);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.moveSoundbiteLevel(undefined, 'a', 'b'))), {});
+  assert.deepStrictEqual(lv, { choppa: 'subs', other: 'moderator' });
+  assert.strictEqual(S.MAX_UPLOAD_BYTES, 50 * 1024 * 1024);
+});
+
+test('pairing code from the SimpleVoice panel is read, a damaged one is refused', () => {
+  const S = require('../extension/lib/shared.js');
+  // Same string as TestPairingCodeFormat in the relay tests.
+  const code = 'SVOBS1-eyJhIjoiaHR0cDovLzE5Mi4xNjguMS41MDo4Nzg3IiwicyI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2NyJ9-CRT3';
+  assert.deepStrictEqual(S.parsePairCode(code), { address: 'http://192.168.1.50:8787', secret: '0123456789abcdef01234567' });
+  assert.strictEqual(S.parsePairCode(code.slice(0, -1) + '4'), null);
+  assert.strictEqual(S.parsePairCode('0123456789abcdef01234567'), null);
+});
+
+test('recurring_subscription counts as Sub', () => {
+  const S = require('../extension/lib/shared.js');
+  assert.strictEqual(S.badgeLevel(['recurring_subscription']), 1);
+  assert.strictEqual(S.badgeLevel(['moderator', 'recurring_subscription', 'whale-blue']), 5);
+});
+
+test('spam limits: same clip 20 s for everybody, a different clip 10 s after any clip, 0 turns off', () => {
+  const S = require('../extension/lib/shared.js');
+  const names = ['choppa', 'wow'], lim = S.soundbiteLimits(null);
+  assert.deepStrictEqual(lim, { clip: 20, gap: 10 });
+  let r = S.applyClipLimits('hi :choppa:', names, lim, null, 1000);
+  assert.strictEqual(r.text, 'hi :choppa:');
+  r = S.applyClipLimits(':choppa:', names, lim, r.state, 15000);            // same clip, 14 s later
+  assert.strictEqual(r.text, ''); assert.deepStrictEqual(r.dropped, ['choppa']);
+  r = S.applyClipLimits(':wow:', names, lim, r.state, 8000);                  // different clip, 7 s later
+  assert.strictEqual(r.text, '');
+  r = S.applyClipLimits('go :wow:', names, lim, r.state, 12000);              // different clip, 11 s later
+  assert.strictEqual(r.text, 'go :wow:');
+  r = S.applyClipLimits(':wow: :choppa:', names, lim, r.state, 40000);        // two in one message: only the first
+  assert.strictEqual(r.text, ':wow:');
+  const off = S.soundbiteLimits({ clip: 0, gap: '0' });
+  r = S.applyClipLimits(':wow: :wow: :choppa:', names, off, null, 5);
+  assert.strictEqual(r.text, ':wow: :wow: :choppa:');
+  assert.deepStrictEqual(S.soundbiteLimits({ clip: 'x', gap: -5 }), { clip: 20, gap: 0 });
 });

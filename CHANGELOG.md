@@ -2,6 +2,21 @@
 
 Short overview of what changed. Versions before 0.0.5 were private test versions.
 
+## 0.3.2 beta 7 (test version, Chrome only, not released)
+
+Needs SimpleVoice OBS 1.0.9 (test build) for pairing, soundbite management and adding voices; works with VoiceStudio relay 0.1.1 or newer as before.
+
+- **Pairing** (own section at the top of Settings): one input line for the secret or the whole pairing code from the SimpleVoice OBS panel. A code sets the relay address, selects SimpleVoice OBS, saves and tests the secret and loads voices and soundbites. *Forget secret* removes only the secret. Everything that changes something on the relay stays gray until the secret is saved.
+- **Soundbites have their own section (4)**: add (a typed emote name works on every site), play test, rename, remove (click twice), level per clip, sound files up to 50 MB. **Spam protection:** the same clip plays at most once every 20 seconds for everybody, a different clip waits 10 seconds after any clip; both can be changed or turned off (not recommended). With VoiceStudio the section is folded and nothing in it can be used.
+- **Stream/Chat address Loader** (own block between 3 and 4): lists a stream's emotes from its address for Rumble and YouTube; *Open in a tab* gets past Rumble's security check (403). Rumble also shows the channel name and subscriber-only emotes. Shown with SimpleVoice OBS only.
+- **Add a voice** (section 3, graphics card engine only): recording up to 50 MB, one at a time, the written-down words are checked before saving. The block stays folded until the engine is ready.
+- **Permission levels** for voices and soundbites: everyone, subscribers, Rumble supporter (gray), supporter+ (yellow), supporter++ (blue; sitewide), moderators, admins, only the channel owner. Badges first, the Rumble key adds the subscriber list and the owner; the key is strongly recommended. With a key the chat is read from Rumble's Live Stream API (every 0.75 s; fallback: the page reader). Rumble's `recurring_subscription` counts as Sub.
+- **Info texts** are short lines behind a closed "Info" arrow; crucial lines stay visible.
+- **Removed:** *Detect relay in my network* (the pairing code sets the address; the engine *Detect* stays). A text in the Firefox note named the wrong section; fixed.
+- Fixed in the final check: the chat reader filtered out Rumble's own `r+` emotes when no Rumble key was set; two stale info texts; the docs said the Chrome and Firefox manifests differ in two keys (they differ in four).
+- Fixed before release: Chrome refused a build because `lib/shared.js` held a raw non-ASCII character; files injected into pages are now ASCII only (a test checks it).
+- **Not verified:** everything on a real stream and a real Windows PC; the pairing code from a second computer and Chrome's permission question for a non-local address; adding a voice with the real graphics card engine; the YouTube reader on a real YouTube page (checked with a stand-in page); whether a typed `:name:` is recognised in Twitch, Kick and YouTube chat (those readers were not changed); the spam limits in a real flood; Firefox and the page with VoiceStudio selected (checked in Chrome only).
+
 ## 0.3.1
 
 Works with VoiceStudio relay 0.1.1 or newer (VoiceStudio), or SimpleVoice OBS 1.0.0 or newer. **Soundbites need SimpleVoice OBS 1.0.4.**

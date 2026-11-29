@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>VoiceStudio+SimpleVoice OBS Connector - Settings</title>
@@ -11,6 +11,15 @@
   <p class="sub">Chat commands like <b>!voice hello</b> are read aloud with the voice you link to that command, made by <b>VoiceStudio</b> or by <b>SimpleVoice OBS</b> (you choose in section 2).</p>
 
   <div class="gate" id="gate" hidden><span id="gateText"></span> <a id="gateLink" href="#" target="_blank" rel="noopener">Download the relay</a></div>
+
+  <section id="pairing">
+    <h2>Pairing with SimpleVoice OBS</h2>
+    <label for="pairSecret">Pairing secret or pairing code</label>
+    <div class="row-line"><input type="password" id="pairSecret" autocomplete="off" spellcheck="false"><button id="savePair">Connect</button><button id="forgetPair">Forget secret</button></div>
+    <div class="plainLines">Copy the secret or the pairing code from the SimpleVoice OBS control panel (section "Pairing", at the top).</div>
+    <details class="info"><summary>Info</summary><div class="lines"><div>A pairing code also sets the relay address, selects SimpleVoice OBS and loads the voices and soundbites.</div><div>A plain secret only saves the secret.</div><div>Adding, playing, renaming and removing soundbites, and adding voices, need the secret.</div><div>It stays in this browser, is not exported, and is sent only to the relay address from section 1.</div><div>Forget secret removes only the secret. The address and all other settings stay.</div></div></details>
+    <div class="status" id="pairStatus"></div>
+  </section>
 
   <section>
     <label class="inline"><input type="checkbox" id="enabled"> Extension enabled</label>
@@ -24,27 +33,14 @@
       <button id="copyUrl">Copy</button>
       <button id="newId" title="Creates a new unique ID. The OBS URL will change.">New ID</button>
     </div>
-    <p class="note">In OBS: Sources &rarr; + &rarr; Browser &rarr; paste this URL. No size needed; the page is invisible. Tick "Control audio via OBS" if you want it on its own mixer track.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>In OBS: Sources &rarr; + &rarr; Browser &rarr; paste this URL.</div><div>No size needed; the page is invisible.</div><div>Tick "Control audio via OBS" if you want it on its own mixer track.</div></div></details>
     <label for="relayUrl">Relay address</label>
     <input type="text" id="relayUrl" placeholder="http://127.0.0.1:8787">
-    <p class="note vsOnly">The VoiceStudio OBS Connector Relay (0.1.1 or newer) must be running. <a href="https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest" target="_blank" rel="noopener">Download the relay</a> (Windows, macOS, Linux). Default is this PC on port 8787.</p>
+    <div class="plainLines vsOnly"><div>The VoiceStudio OBS Connector Relay (0.1.1 or newer) must be running.</div><div><a href="https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest" target="_blank" rel="noopener">Download the relay</a> (Windows, macOS, Linux).</div><div>Default is this PC on port 8787.</div></div>
     <p class="note svOnly"><b>No extra address needed.</b> Click <b>Load voices</b> in section 3.</p>
     <div class="status" id="relayStatus"></div>
     <div class="status" id="relayVersion"></div>
     <div class="status muted" id="relayListening"></div>
-    <details class="detect" id="detectBox">
-      <summary><b>Detect relay</b> in my network (when it runs on another computer)</summary>
-      <div class="warnbox" id="detectPortWarn"></div>
-      <div class="warnbox">Only private networks are searched (192.168.x.x, 10.x.x.x, 172.16-31.x.x). If the relay was set to a VPN address, it is not found: set it to your real home or office network.</div>
-      <div class="radios">
-        <label class="inline"><input type="radio" name="scanMode" value="quick" checked> This PC and the usual home networks (quick)</label>
-        <label class="inline"><input type="radio" name="scanMode" value="net"> My own network. First three numbers: <input type="text" id="scanNet" placeholder="10.10.10" size="12" spellcheck="false"></label>
-        <label class="inline"><input type="radio" name="scanMode" value="wide"> Search wider (every network of 192.168.x.x, then 10.0.x.x and 172.16.x.x; can take many minutes)</label>
-      </div>
-      <div class="toolbar"><button class="small" id="scanStart">Detect relay</button> <button class="small" id="scanCancel" hidden>Cancel</button></div>
-      <div class="status" id="scanStatus"></div>
-      <div id="scanResults"></div>
-    </details>
     <div class="toolbar"><button class="small" id="checkRelay">Check now</button> <button class="small" id="openRelayFolder" title="Opens the folder the relay program runs from (it must be running).">Open relay folder</button></div>
     <div class="status" id="relayFolderStatus"></div>
   </section>
@@ -60,16 +56,16 @@
       </select>
       <button class="small" id="detectEngine" title="Looks which of the two is running right now and picks it.">Detect</button>
     </div>
-    <p class="note">Pick the one you use. <b>Detect</b> checks which one is running and selects it (it never changes your choice when both or neither answer). Sections 2, 3 and 4 are saved separately for each program: changing the engine switches between the two setups. Click <b>Load voices</b> in section 3 for the program you pick.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Pick the one you use.</div><div><b>Detect</b> checks which one is running and selects it (it never changes your choice when both or neither answer).</div><div>Sections 2, 3 and 5 are saved separately for each program: changing the engine switches between the two setups.</div><div>Click <b>Load voices</b> in section 3 for the program you pick.</div></div></details>
     <div class="status" id="engineStatus"></div>
     <p class="note" style="margin-top:4px">Address used now: <code id="engineAddress"></code></p>
 
     <div class="vsOnly">
       <input type="hidden" id="vsUrl">
-      <p class="note" style="margin-top:0"><b>VoiceStudio is reached through the relay.</b> The extension and OBS only talk to the relay (address in section 1); the relay passes the voices, the models and the speech on to VoiceStudio. Where the relay finds VoiceStudio is set <b>on the relay</b> (default <code>http://127.0.0.1:3900</code>, right when VoiceStudio runs on the same computer as the relay): on that computer, tray menu <b>VoiceStudio address...</b>, or <code>--set-voicestudio ADDRESS</code>.</p>
+      <details class="info"><summary>Info</summary><div class="lines"><div><b>VoiceStudio is reached through the relay.</b> The extension and OBS only talk to the relay (address in section 1); the relay passes the voices, the models and the speech on to VoiceStudio.</div><div>Where the relay finds VoiceStudio is set <b>on the relay</b> (default <code>http://127.0.0.1:3900</code>, right when VoiceStudio runs on the same computer as the relay): on that computer, tray menu <b>VoiceStudio address...</b>, or <code>--set-voicestudio ADDRESS</code>.</div></div></details>
       <div class="status muted" id="relayVsAddress"></div>
     </div>
-    <p class="note svOnly"><b>No extra address needed.</b> SimpleVoice OBS makes the speech itself, on the relay address from section 1 (<code id="svAddress"></code>). It has one model and always answers with WAV, so the model and format choices are hidden. Imported voices (made from your own recording) cannot go slower than speed 0.8; SimpleVoice OBS raises it for you. The built-in voices go down to 0.5. Your own voices only exist while the graphics card engine runs; the built-in voices only while the processor engine runs. After you switch engine in SimpleVoice OBS, click <b>Load voices</b> in section 3.</p>
+    <details class="info svOnly"><summary>Info</summary><div class="lines"><div><b>No extra address needed.</b> SimpleVoice OBS makes the speech itself, on the relay address from section 1.</div><div>It has one model and always answers with WAV, so the model and format choices are hidden.</div><div>Imported voices (made from your own recording) cannot go slower than speed 0.8; SimpleVoice OBS raises it for you.</div><div>The built-in voices go down to 0.5.</div><div>Your own voices only exist while the graphics card engine runs; the built-in voices only while the processor engine runs.</div><div>After you switch engine in SimpleVoice OBS, click <b>Load voices</b> in section 3.</div></div></details>
 
     <div class="grid2">
       <div class="vsOnly">
@@ -78,7 +74,7 @@
           <div id="modelPicker" style="flex:1"></div>
           <button class="small" id="loadModels">Load</button>
         </div>
-        <p class="note">"Load" asks VoiceStudio which models it has and fills this dropdown. Choose "Custom..." to type one yourself.</p>
+        <details class="info"><summary>Info</summary><div class="lines"><div>"Load" asks VoiceStudio which models it has and fills this dropdown.</div><div>Choose "Custom..." to type one yourself.</div></div></details>
       </div>
       <div>
         <div class="vsOnly">
@@ -96,7 +92,7 @@
         <p class="note">0.5 to 1.5. Each voice below can override it. 1.0 = normal.</p>
       </div>
     </div>
-    <p class="note vsOnly"><b>VoiceStudio must be running</b> to load models and voices. VoiceStudio comes with different models (voice engines); they differ in sound, languages and voice cloning. <a href="https://voicestudio.sh/library" target="_blank" rel="noopener">See what each model does</a>.</p>
+    <details class="info vsOnly"><summary>Info</summary><div class="lines"><div><b>VoiceStudio must be running</b> to load models and voices.</div><div>VoiceStudio comes with different models (voice engines); they differ in sound, languages and voice cloning.</div><div><a href="https://voicestudio.sh/library" target="_blank" rel="noopener">See what each model does</a>.</div></div></details>
     <div class="status" id="vsStatus"></div>
   </section>
 
@@ -116,19 +112,84 @@
     <p class="note">"Default" uses the settings from section 2. Test plays a sample in OBS.</p>
     <div class="status" id="voiceStatus"></div>
     <h3 style="margin:14px 0 4px;font-size:14px">Who may use a voice</h3>
-    <p class="note" style="margin-top:0">Each voice can be for <b>everyone</b> or <b>only subscribers (and the admin)</b>. The subscriber check works on <b>Rumble only</b> for now and needs your own Rumble Live Stream API key. Without a key the choice is grayed out. A voice set to subscribers is not read on other platforms (there is no check for them yet), and not when the check cannot be made.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Each voice has a <b>level</b>: everyone, subscribers, Rumble supporters (gray, yellow or blue whale), moderators, admins or only the channel owner.</div><div>Someone who reaches a level also reaches every level below it.</div><div>This is checked on <b>Rumble only</b> (other platforms are refused for anything but "Everyone").</div><div>The whale levels are sitewide: they show what a person gave to Rumble in total, not to this channel.</div><div>"Admin" is also Rumble's own staff; "channel owner" is the account of the stream.</div><div><b>Strongly recommended: add your Rumble Live Stream API key below.</b> With it the chat is read from Rumble itself, the levels are sure (including the subscriber list and the owner), and soundbites work reliably.</div></div></details>
     <label for="rumbleKey">Rumble Live Stream API key (or the whole API address)</label>
     <div class="row-line"><input type="password" id="rumbleKey" autocomplete="off" spellcheck="false"><button id="testKey">Save and test key</button></div>
-    <p class="note">You find it on Rumble in your channel's live stream settings. It stays in this browser: it is not exported, not sent to the relay, and only sent to rumble.com. The name shown in the chat must be the channel's own account (the admin) or be in the subscriber list that Rumble gives (checked again every 30 seconds). If a command is not read, the popup says why.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>You find it on Rumble in your channel's live stream settings.</div><div>It stays in this browser: it is not exported, not sent to the relay, and only sent to rumble.com.</div><div>The subscriber list and the channel owner come from Rumble and are checked again every 30 seconds. The name shown in the chat is never trusted on its own.</div><div>If a command is not read, the popup says why.</div></div></details>
     <div class="status" id="keyStatus"></div>
+    <div class="svOnly">
+    <div class="status" id="vcInfo"></div>
+    <details id="vcBox" class="addbox"><summary>Add a voice (beta)</summary>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Send a recording of a voice to SimpleVoice OBS, even when it runs on another computer.</div><div>Only works when SimpleVoice OBS runs its <b>graphics card engine</b> (NVIDIA or Apple Silicon).</div><div>One clear speaker: <b>3 to 10 seconds</b> work best, up to 20 are accepted. At most 50 MB.</div><div>SimpleVoice OBS writes down the words; you check them, then save the voice.</div></div></details>
+    <label for="vcFile">Recording</label>
+    <input type="file" id="vcFile" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.aac" data-secret>
+    <label for="vcName">Name of the voice</label>
+    <input type="text" id="vcName" maxlength="40" spellcheck="false" data-secret>
+    <div class="row-line" style="margin-top:8px"><button id="vcUpload" class="primary" data-secret>Send recording</button></div>
+    <div class="status" id="vcStatus"></div>
+    <div id="vcReview" hidden>
+      <label for="vcText">Words in the recording (check and correct them)</label>
+      <textarea id="vcText"></textarea>
+      <div class="row-line" style="margin-top:8px"><button id="vcSave" class="primary">Save voice</button><button id="vcDiscard">Discard</button></div>
+    </div>
+    </details>
+    <p class="needSecret" data-needsecret hidden>Adding a voice needs the pairing secret (see Pairing at the top).</p>
+    </div>
+  </section>
+
+  <section id="loader" class="svOnly">
+    <label for="chatUrl">Stream/Chat address Loader (optional)</label>
+    <div class="row-line"><input type="text" id="chatUrl" placeholder="https://rumble.com/chat/popup/...  or  https://www.youtube.com/watch?v=..." spellcheck="false"><button id="loadEmotes">Load emotes</button><button id="openEmotes" title="Opens the address in a new tab and reads the emotes from it. Use this when the site shows a security check or refuses.">Open in a tab</button></div>
+    <div class="plainLines">Loads what is needed for permission roles and emotes.</div>
+    <details class="info"><summary>Info</summary><div class="lines"><div><b>Rumble and YouTube:</b> paste the <b>full address</b> of a stream (or of its chat popout) to list its emotes.</div><div><b>Rumble</b> shows the channel name and the subscriber-only emotes.</div><div><b>Twitch and Kick</b> give no emote list to a browser extension without a login, so type the emote name yourself in section 4.</div></div></details>
+    <div class="status" id="emoteStatus"></div>
+  </section>
+
+  <section id="soundbites">
+    <h2>4. Soundbites</h2>
+    <div class="plainLines" id="sbWhy" hidden>Soundbites need SimpleVoice OBS. Choose it in section 2 to use them.</div>
+    <details id="sbBox" class="addbox"><summary>Soundbite settings</summary>
+    <fieldset id="sbSet">
+    <h3 style="margin:14px 0 4px;font-size:14px">Add a soundbite (beta)</h3>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Pick the emote, choose a sound and send it to SimpleVoice OBS, even when it runs on another computer.</div><div>Adding an emote that already is a soundbite replaces its sound.</div></div></details>
+    <div id="emoteBox">
+      <div id="emotePick" hidden>
+        <p style="margin:8px 0 4px"><b>Channel:</b> <span id="emoteChannel"></span></p>
+        <div class="emoteDd">
+          <button type="button" id="emoteBtn" aria-haspopup="listbox" aria-expanded="false">Choose an emote</button>
+          <div id="emoteList" role="listbox" hidden></div>
+        </div>
+      </div>
+      <label for="emoteTyped">Emote name (without the colons)</label>
+      <input type="text" id="emoteTyped" maxlength="44" placeholder="choppa" spellcheck="false">
+      <label for="sbFile">Sound</label>
+      <input type="file" id="sbFile" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.aac" data-secret>
+      <div class="row-line" style="margin-top:8px"><label for="sbVol" style="margin:0">Volume</label><select id="sbVol" style="width:auto"><option value="0.5">Quiet</option><option value="1" selected>Normal</option><option value="1.5">Loud</option></select><button id="sbAdd" class="primary" data-secret>Add as soundbite</button></div>
+      <p class="needSecret" data-needsecret hidden>Adding needs the pairing secret (see Pairing at the top).</p>
+      <div class="status" id="sbAddStatus"></div>
+    </div>
+    <h3 style="margin:14px 0 4px;font-size:14px">Who may use a soundbite (beta)</h3>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Give a soundbite a <b>level</b> (the same levels as for voices).</div><div>Others can still write the emote, but only that clip is skipped.</div><div>Needs SimpleVoice OBS.</div><div>The Rumble key in section 3 is strongly recommended.</div><div>Saved when you change it.</div></div></details>
+    <div class="row-line"><button id="loadClips">Load soundbites from SimpleVoice OBS</button></div>
+    <div id="clipList"></div>
+    <div class="status" id="clipStatus"></div>
+    <h3 style="margin:14px 0 4px;font-size:14px">Spam protection</h3>
+    <div class="row-line"><label for="sbClip" style="margin:0">Same clip again after</label><input type="number" id="sbClip" min="0" max="3600" style="width:5em"> <span>seconds</span></div>
+    <div class="row-line"><label for="sbGap" style="margin:0">A different clip after</label><input type="number" id="sbGap" min="0" max="3600" style="width:5em"> <span>seconds</span></div>
+    <div class="plainLines">Changing these is not recommended: they protect your stream from spam. 0 turns a limit off.</div>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Same clip: counts for everybody together, not per chatter.</div><div>A different clip: the time that has to pass after any clip.</div><div>A clip that has to wait is skipped; the rest of the message stays.</div></div></details>
+    <div class="status" id="limStatus"></div>
+    <p class="needSecret" data-needsecret hidden>Play, rename, remove and adding need the pairing secret (see Pairing at the top).</p>
+    </fieldset>
+    </details>
   </section>
 
   <section id="readall">
-    <h2>4. Read all chat (optional)</h2>
+    <h2>5. Read all chat (optional)</h2>
     <p class="engNow">Showing the setup for <b class="engName">VoiceStudio</b>. Each program keeps its own.</p>
     <label class="inline"><input type="checkbox" id="readAll"> Read every chat line aloud, not only commands</label>
-    <p class="note" style="margin-top:0">Lines starting with <b>!</b> are still commands. Needs relay 0.0.7 or newer. Chat lines are read with the voice settings below; commands keep their own voices.</p>
-    <p class="note vsOnly" style="margin-top:0">Only voices you saved in VoiceStudio are loaded here. For more random voices, create them in VoiceStudio.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Lines starting with <b>!</b> are still commands.</div><div>Needs relay 0.1.1 or newer (SimpleVoice OBS 1.0.0 or newer).</div><div>Chat lines are read with the voice settings below; commands keep their own voices.</div></div></details>
+    <details class="info vsOnly"><summary>Info</summary><div class="lines"><div>Only voices you saved in VoiceStudio are loaded here.</div><div>For more random voices, create them in VoiceStudio.</div></div></details>
 
     <label>Which voice reads the chat?</label>
     <div class="radios">
@@ -148,7 +209,7 @@
     <div id="nameBox">
       <label>Voice for the "Paul says" part (optional)</label>
       <div id="allNameVoicePicker"></div>
-      <p class="note">Leave on "same as the line" to use one voice for everything. With a separate voice, the relay prepares both parts and then plays them one after the other.</p>
+      <details class="info"><summary>Info</summary><div class="lines"><div>Leave on "same as the line" to use one voice for everything.</div><div>With a separate voice, the relay prepares both parts and then plays them one after the other.</div></div></details>
       <label class="inline"><input type="checkbox" id="allSkipRepeatName"> Skip the name when the same chatter writes again right away</label>
     </div>
 
@@ -162,11 +223,11 @@
       <div><label for="allCooldown">Cooldown per chatter (seconds)</label><input type="number" id="allCooldown" min="0" max="3600" step="1"></div>
       <div><label for="maxQueue">Max waiting chat lines</label><input type="number" id="maxQueue" min="1" max="100" step="1"><p class="note">When more are waiting, the oldest are dropped.</p></div>
     </div>
-    <p class="note">Everything typed in chat gets spoken on your stream: use blocked words, ignored names and a cooldown, and consider your platform's rules.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Everything typed in chat gets spoken on your stream: use blocked words, ignored names and a cooldown, and consider your platform's rules.</div></div></details>
   </section>
 
   <section>
-    <h2>5. Behavior</h2>
+    <h2>6. Behavior</h2>
     <label class="inline"><input type="checkbox" id="removeCommand"> Don't read the command itself aloud</label>
     <div class="grid2">
       <div>
@@ -177,20 +238,20 @@
       <div>
         <label for="cooldown">Cooldown per viewer (seconds)</label>
         <input type="number" id="cooldown" min="0" max="3600" step="1">
-        <p class="note">After a viewer's command is accepted, any further commands from that same viewer are ignored (not queued) for this many seconds. 0 = off. Applies per viewer name and platform, and also to mods.</p>
+        <details class="info"><summary>Info</summary><div class="lines"><div>After a viewer's command is accepted, any further commands from that same viewer are ignored (not queued) for this many seconds. 0 = off.</div><div>Applies per viewer name and platform, and also to mods.</div></div></details>
       </div>
     </div>
   </section>
 
   <section id="updates">
-    <h2>6. Updates</h2>
+    <h2>7. Updates</h2>
     <div class="status" id="updateStatus" style="margin-top:0"></div>
     <div class="toolbar">
       <button class="small" id="checkUpdate">Check for updates now</button>
       <a id="updatePage" class="small" href="#" target="_blank" rel="noopener" style="align-self:center">Open the download page</a>
     </div>
     <label class="inline"><input type="checkbox" id="updateCheck"> Check for a new version once a day</label>
-    <p class="note">This only asks GitHub which version is the newest (a public page). Nothing about you or your settings is sent. <b>Nothing is installed automatically</b>: you update by hand.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>This only asks GitHub which version is the newest (a public page).</div><div>Nothing about you or your settings is sent.</div><div><b>Nothing is installed automatically</b>: you update by hand.</div></div></details>
 
     <h2 style="margin-top:16px">How to update</h2>
     <ol class="steps">
@@ -202,20 +263,20 @@
       <li class="ffOnly">On that page, click <b>Reload</b> on this extension. Your settings are kept. (If Firefox was restarted, click <b>Load Temporary Add-on...</b> and choose <code>manifest.json</code> in the folder.)</li>
     </ol>
     <div class="toolbar crOnly"><button id="showWhere">Show where this extension is installed</button></div>
-    <p class="note ffOnly"><b>Firefox:</b> an extension loaded through <code>about:debugging</code> is temporary. Firefox removes it when it closes, and may remove its settings with it, so <b>export your settings</b> (section 7) once they work. This extension's ID is <code id="extIdFf"></code>.</p>
-    <p class="note crOnly">Or open it yourself: type <code>chrome://extensions</code> in the address bar, switch on <b>Developer mode</b>, click <b>Details</b> on VoiceStudio+SimpleVoice OBS Connector and look for <b>Source</b>. It shows the full folder path on Windows, macOS and Linux. This extension's ID is <code id="extId"></code>.</p>
+    <div class="plainLines ffOnly"><div><b>Firefox:</b> an extension loaded through <code>about:debugging</code> is temporary.</div><div>Firefox removes it when it closes, and may remove its settings with it, so <b>export your settings</b> (section 8) once they work.</div><div>This extension's ID is <code id="extIdFf"></code>.</div></div>
+    <details class="info crOnly"><summary>Info</summary><div class="lines"><div>Or open it yourself: type <code>chrome://extensions</code> in the address bar, switch on <b>Developer mode</b>, click <b>Details</b> on VoiceStudio+SimpleVoice OBS Connector and look for <b>Source</b>.</div><div>It shows the full folder path on Windows, macOS and Linux.</div><div>This extension's ID is <code id="extId"></code>.</div></div></details>
     <div class="status" id="whereStatus"></div>
   </section>
 
   <section id="backup">
-    <h2>7. Backup: export and import your settings</h2>
-    <p class="note" style="margin-top:0">Saves everything you set up (commands, voices, speed, models, addresses, options and the ID of your OBS URL) in <b>one small file</b>, and loads it back. Use it before you delete or move the extension folder, or to move to a new computer or browser. The browser keeps the settings together with the extension, so a deleted extension loses them.</p>
+    <h2>8. Backup: export and import your settings</h2>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Saves everything you set up (commands, voices, speed, models, addresses, options and the ID of your OBS URL) in <b>one small file</b>, and loads it back.</div><div>Use it before you delete or move the extension folder, or to move to a new computer or browser.</div><div>The browser keeps the settings together with the extension, so a deleted extension loses them.</div></div></details>
     <div class="toolbar">
       <button id="exportSettings">Export settings to a file</button>
       <button id="importSettings">Import settings from a file...</button>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
     </div>
-    <p class="note"><b>Export</b> saves what you last saved (click Save first if you just changed something). <b>Import</b> replaces the settings with the ones from the file and saves them right away; then click <b>Load voices</b> in section 3. The file contains your addresses and your OBS ID, so keep it private.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div><b>Export</b> saves what you last saved (click Save first if you just changed something).</div><div><b>Import</b> replaces the settings with the ones from the file and saves them right away; then click <b>Load voices</b> in section 3.</div><div>The file contains your addresses and your OBS ID, so keep it private.</div></div></details>
     <div class="status" id="backupStatus"></div>
   </section>
 

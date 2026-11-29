@@ -36,9 +36,9 @@ async function cooldownOk(key, seconds) {
 }
 
 // ---- the relay must be new enough --------------------------------------------------------
-// Version 0.1.1 and newer need relay 0.0.7 or newer (two-voice messages, chat lines). If the relay
-// is missing or too old the extension refuses to work: nothing is sent, the icon shows a red "!"
-// and the popup and the settings say why.
+// The relay must answer GET /info with protocol 2 or higher (SimpleVoice OBS 1.0.0 or newer, relay 0.0.7 or newer)
+// and, for VoiceStudio, name the VoiceStudio address it uses (relay 0.1.1 or newer). If the relay is missing or too
+// old the extension refuses to work: nothing is sent, the icon shows a red "!" and the popup and the settings say why.
 let gate = { ok: null, at: 0, url: '', engine: '' };
 
 async function relayReady(cfg, force) {
@@ -103,12 +103,11 @@ async function postToRelay(cfg, payload) {
   }
 }
 
-// ---- Rumble: "only subscribers" voices ---------------------------------------------------------
-// A voice set to "only subscribers (and admin)" is only used on Rumble, with the user's own Rumble Live
-// Stream API key. The name shown in the chat is compared with the channel's own account name (the admin)
-// and with the subscriber list from the Rumble Live Stream API. The answer is kept for 30 seconds, so a
-// busy chat does not ask Rumble for every command. Only names are kept: the answer also holds the stream key.
-// Not checked: whether someone could use the same display name as a subscriber (never verified on Rumble).
+// ---- Rumble: permission levels ---------------------------------------------------------------------
+// A voice or a clip with a level above "everyone" is only used on Rumble. The badges of the message come first;
+// the user's own Rumble Live Stream API key adds the sure check: the subscriber list and the channel's own account
+// name (the owner). The answer is kept for 30 seconds, so a busy chat does not ask Rumble for every command.
+// Only names are kept: the answer also holds the stream key.
 const RUMBLE_CACHE_MS = 30000;
 let liveInflight = null;
 let rumbleCache = { at: 0, key: '', parsed: null };
@@ -160,17 +159,28 @@ async function refuse(why) {
   await saveStats({ lastError: 'Not read: ' + why });
 }
 
-// May this command be used by this chatter? Voices for everyone: yes. Voices for subscribers: only on Rumble,
-// with the key, and only when the chat name is the admin or in the subscriber list. Says why when not.
+// Does this chatter reach the level a voice or a soundbite needs? Everyone: yes. Other levels are checked on Rumble only.
+// The badges (from the API or the chat page) are looked at first; when they are not enough and the Rumble key is
+// saved, the subscriber list and the admin name are the sure check. Returns { ok } or { ok: false, why }.
+async function chatterReaches(cfg, msg, need, what) {
+  need = S.normalizeLevel(need);
+  if (need === 'everyone') return { ok: true };
+  const label = S.levelName(need);
+  if (msg.platform !== 'rumble') return { ok: false, why: what + ' is for "' + label + '", and that is checked on Rumble only.' };
+  if (S.levelAllows(need, S.chatterRank(msg.badges, ''))) return { ok: true };
+  if (cfg.rumbleKey) {
+    const r = await rumbleLists(cfg);
+    if (r.error) return { ok: false, why: what + ': ' + r.error };
+    if (S.levelAllows(need, S.chatterRank(msg.badges, S.rumbleGroup(r.parsed, msg.user)))) return { ok: true };
+  }
+  return { ok: false, why: (msg.user || 'This chatter') + ' is not allowed (' + what + ' is for "' + label + '")' + (cfg.rumbleKey ? '.' : '. The Rumble key in Settings makes this check sure.') };
+}
+
+// May this command be used by this chatter? Says why when not.
 async function mayUse(cfg, mapping, msg) {
-  if (!S.needsSubscriber(mapping)) return true;
-  const cmd = '!' + S.normalizeCommand(mapping.command);
-  if (msg.platform !== 'rumble') { await refuse(cmd + ' is for subscribers only, and that is checked on Rumble only.'); return false; }
-  if (!cfg.rumbleKey) { await refuse(cmd + ' is for subscribers only: add your Rumble key in Settings.'); return false; }
-  const r = await rumbleLists(cfg);
-  if (r.error) { await refuse(cmd + ': ' + r.error); return false; }
-  if (!S.rumbleGroup(r.parsed, msg.user)) { await refuse((msg.user || 'This chatter') + ' is not a subscriber (' + cmd + ' is for subscribers only).'); return false; }
-  return true;
+  const r = await chatterReaches(cfg, msg, mapping.access, '!' + S.normalizeCommand(mapping.command));
+  if (!r.ok) await refuse(r.why);
+  return r.ok;
 }
 
 // The same message must not be sent twice (for example while an old and a new copy of the chat
@@ -190,13 +200,17 @@ function isDuplicate(msg) {
 // so that the chat page forwards a message that is nothing but such emotes. The names are kept in
 // storage for the chat pages (they read them there). VoiceStudio's relay has no such list: then it is empty.
 let sbCheckedAt = 0;
+// Asks the relay which emote names have a clip. A normal check is made at most once a minute; a forced
+// one (an emote name nobody knows yet showed up in the chat) at most every 3 seconds. When the relay does
+// not answer, the old list is kept.
 async function refreshSoundbites(force) {
   const now = Date.now();
-  if (!force && now - sbCheckedAt < 60000) return;
+  if (now - sbCheckedAt < (force ? 3000 : 60000)) return;
   sbCheckedAt = now;
   const cfg = await getConfig();
   let names = [];
   if (cfg.enabled && S.isSimpleVoice(cfg)) {
+    names = null;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 3000);
     try {
@@ -205,15 +219,61 @@ async function refreshSoundbites(force) {
         const data = await res.json();
         names = (data.soundbites || []).map((e) => String(e.name || '')).filter(Boolean).slice(0, 400);
       }
-    } catch (e) { /* relay not reachable: no soundbites for now */ } finally { clearTimeout(timer); }
+    } catch (e) { /* relay not reachable: keep the old list */ } finally { clearTimeout(timer); }
   }
+  if (names === null) return;
   await chrome.storage.local.set({ soundbites: { names, at: now } });
 }
 
-async function soundbiteNames() {
+// The clip names. When the text holds an emote name that is not in the list, the list is asked for again
+// (a clip added a moment ago).
+async function soundbiteNames(text) {
   await refreshSoundbites(false);
-  const { soundbites } = await chrome.storage.local.get('soundbites');
-  return (soundbites && soundbites.names) || [];
+  let { soundbites } = await chrome.storage.local.get('soundbites');
+  let names = (soundbites && soundbites.names) || [];
+  if (text && S.unknownEmotes(text, names).length) {
+    await refreshSoundbites(true);
+    ({ soundbites } = await chrome.storage.local.get('soundbites'));
+    names = (soundbites && soundbites.names) || [];
+  }
+  return names;
+}
+
+// Soundbites the owner gave a level (Settings). A chatter who does not reach it loses only that emote.
+async function restrictEmotes(cfg, msg) {
+  const { sbSubsOnly, sbLevels } = await chrome.storage.local.get(['sbSubsOnly', 'sbLevels']);
+  const levels = S.soundbiteLevels(sbSubsOnly, sbLevels);
+  const names = Object.keys(levels);
+  const blocked = names.length ? S.emoteTokens(msg.text, names) : [];
+  if (!blocked.length) return msg.text;
+  const asked = {}, denied = [];
+  for (const tok of blocked) {
+    const name = tok.replace(/:/g, '').toLowerCase();
+    const need = levels[name];
+    if (!asked[need]) asked[need] = await chatterReaches(cfg, msg, need, tok);
+    if (!asked[need].ok) {
+      denied.push(name);
+      if (denied.length === 1) await refuse(asked[need].why);
+    }
+  }
+  return denied.length ? S.dropEmotes(msg.text, denied) : msg.text;
+}
+
+// Spam limits for clips (Settings, section 4): the same clip waits 20 s (default) whoever writes it, a different clip waits 10 s after any clip.
+// A clip that has to wait is only taken out of the message. Runs one message at a time, so the state is not mixed up.
+let clipChain = Promise.resolve();
+function limitClips(text) {
+  const run = clipChain.then(async () => {
+    const names = await soundbiteNames(text);
+    if (!names.length || !S.emoteTokens(text, names).length) return text;
+    const { sbLimits } = await chrome.storage.local.get('sbLimits');
+    const { clipState } = await chrome.storage.session.get('clipState');
+    const r = S.applyClipLimits(text, names, S.soundbiteLimits(sbLimits), clipState, Date.now());
+    await chrome.storage.session.set({ clipState: r.state });
+    return r.text;
+  });
+  clipChain = run.catch(() => {});
+  return run;
 }
 
 async function handleChat(msg) {
@@ -221,6 +281,8 @@ async function handleChat(msg) {
   const cfg = await getConfig();
   if (!cfg.enabled || !cfg.overlayId) return;
   if (S.isIgnoredName(cfg, msg.user)) return; // completely ignored (bots and so on)
+  msg = Object.assign({}, msg, { text: await restrictEmotes(cfg, msg) });
+  msg = Object.assign({}, msg, { text: await limitClips(msg.text) });
   const result = S.parse(msg.text, cfg.mappings, { removeCommand: cfg.removeCommand, maxChars: cfg.maxChars });
   const who = S.chatterKey(msg.platform, msg.user);
 
@@ -232,15 +294,20 @@ async function handleChat(msg) {
     return;
   }
 
-  // ---- a message that is only soundbite emotes (also when "Read all chat" is off) ----
-  const sbNames = await soundbiteNames();
-  if (sbNames.length && S.soundbiteOnly(msg.text, sbNames)) {
+  // ---- soundbite emotes without a command ----
+  // A message that is only emotes plays its clips. A message with text and emotes plays the clips too; the
+  // text is only read when "Read all chat" is on (then the whole line is read, clips inside it).
+  const sbNames = await soundbiteNames(msg.text);
+  const isOnly = sbNames.length && S.soundbiteOnly(msg.text, sbNames);
+  const withText = sbNames.length && !isOnly && !cfg.readAll && S.emoteTokens(msg.text, sbNames).length;
+  if (isOnly || withText) {
     if (!(await relayReady(cfg))) return;
     if (!(await cooldownOk('sb:' + who, cfg.cooldownSec))) return;
     // The relay says nothing for a clip, but the request carries a voice like every other one.
     const first = (cfg.mappings || []).find((m) => m.voice);
     const voice = cfg.allVoice || (first && first.voice) || 'default';
-    await postToRelay(cfg, S.buildChatPayload(cfg, S.cleanText(msg.text), voice, { user: msg.user, platform: msg.platform }, false));
+    const clipText = isOnly ? S.cleanText(msg.text) : S.emoteTokens(msg.text, sbNames).join(' ');
+    await postToRelay(cfg, S.buildChatPayload(cfg, clipText, voice, { user: msg.user, platform: msg.platform }, false));
     return;
   }
 
@@ -336,16 +403,80 @@ async function checkForUpdate(force) {
 
 let chatQueue = Promise.resolve();
 
+// ---- Rumble chat from the Live Stream API (beta) -------------------------------------------------
+// With a Rumble key saved and a Rumble chat open in a tab, the chat is read from the API every 750 ms
+// instead of from the page. The API has the whole text with the emotes as :name:, so an emote needs no
+// picture learning, and it has the badges. If the API does not work, the page reader is used as before.
+const RUMBLE_POLL_MS = 750;
+const rp = { running: false, lastTab: 0, okAt: 0, state: { seen: {}, primed: false } };
+
+async function setRumbleApiState(ok, text) {
+  try { await chrome.storage.session.set({ rumbleApi: { at: Date.now(), ok, text } }); } catch (e) { /* ignore */ }
+}
+
+function startRumblePoll() {
+  if (rp.running) return;
+  rp.running = true;
+  rumblePollLoop().catch(() => {}).then(() => { rp.running = false; rp.okAt = 0; });
+}
+
+async function rumblePollLoop() {
+  rp.state = { seen: {}, primed: false };
+  let lastText = '';
+  for (;;) {
+    const cfg = await getConfig();
+    if (!cfg.enabled || !cfg.overlayId || !cfg.rumbleKey) { await setRumbleApiState(false, 'not used (no Rumble key)'); return; }
+    if (Date.now() - rp.lastTab > 90000) { await setRumbleApiState(false, 'stopped (no Rumble chat open)'); return; }
+    const t0 = Date.now();
+    const answer = await askRumble(cfg);
+    if (answer.data) {
+      const parsed = S.parseRumbleAnswer(answer.data);
+      if (parsed.ok) rumbleCache = { at: Date.now(), key: cfg.rumbleKey, parsed };
+      const hasStream = Array.isArray(answer.data.livestreams) && answer.data.livestreams.some((l) => l && l.chat);
+      const fresh = S.rumbleNewMessages(rp.state, answer.data);
+      if (hasStream) rp.okAt = Date.now();
+      const text = hasStream ? 'reading the chat (every 0.75 s)' : 'no live stream found, the page reader is used';
+      if (text !== lastText) { lastText = text; await setRumbleApiState(hasStream, text); }
+      else await chrome.storage.session.set({ rumbleApiTick: Date.now() }); // keeps this background script awake
+      for (const m of fresh) {
+        const msg = { type: 'chat', platform: 'rumble', user: m.user, text: m.text, badges: m.badges, id: 'api' };
+        chatQueue = chatQueue.then(() => handleChat(msg)).catch(() => {});
+      }
+    } else {
+      rp.okAt = 0;
+      const text = 'not working: ' + (answer.error || 'no answer') + ' (the page reader is used)';
+      if (text !== lastText) { lastText = text; await setRumbleApiState(false, text); }
+      else await chrome.storage.session.set({ rumbleApiTick: Date.now() });
+    }
+    const wait = RUMBLE_POLL_MS - (Date.now() - t0);
+    await new Promise((r) => setTimeout(r, wait > 50 ? wait : 50));
+  }
+}
+
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || sender.id !== chrome.runtime.id) return false;
   if (msg.type === 'chatstatus') {
     if (sender.tab) recordChatStatus(sender.tab.id, sender.frameId || 0, msg).catch(() => {});
+    if (msg.platform === 'rumble') { rp.lastTab = Date.now(); startRumblePoll(); }
     refreshSoundbites(false).catch(() => {});
     return false;
   }
   if (msg.type === 'chat') {
+    // While the Rumble API delivers the chat, the page reader's copy of a Rumble message is not used.
+    if (msg.platform === 'rumble' && Date.now() - rp.okAt < 4000) { sendResponse({ ok: true, skipped: 'api' }); return false; }
     // one at a time, in arrival order, so quick messages are spoken in the order they were written
     chatQueue = chatQueue.then(() => handleChat(msg)).then(() => sendResponse({ ok: true }), (e) => sendResponse({ ok: false, error: String(e) }));
+    return true;
+  }
+  if (msg.type === 'emotelist') {
+    // From a chat page the Settings page opened: the emote list that page holds. Only plain names and files are kept.
+    const groups = Array.isArray(msg.groups) ? msg.groups.slice(0, 20).map((g) => ({
+      title: String((g && g.title) || ''), channel: String((g && g.channel) || ''), sitewide: !!(g && g.sitewide),
+      emotes: (Array.isArray(g && g.emotes) ? g.emotes : []).slice(0, 500).map((e) => ({ name: String((e && e.name) || ''), subsOnly: !!(e && e.subsOnly), file: String((e && e.file) || '') })).filter((e) => e.name)
+    })) : [];
+    if (!sender || !sender.tab || !groups.length) { sendResponse({ ok: false }); return false; }
+    chrome.storage.local.set({ emoteList: { at: Date.now(), tab: sender.tab.id, groups } }).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
   }
   if (msg.type === 'updatecheck') {

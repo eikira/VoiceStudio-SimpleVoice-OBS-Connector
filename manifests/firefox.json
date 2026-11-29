@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VoiceStudio+SimpleVoice OBS Connector",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Reads chat commands like !voice aloud with a different voice per command, made by VoiceStudio or SimpleVoice OBS, through an OBS browser source. Free and open source (GPL-3.0).",
   "permissions": [
     "storage",
@@ -73,6 +73,7 @@
         "https://studio.youtube.com/live_chat?*"
       ],
       "js": [
+        "lib/shared.js",
         "content/common.js",
         "content/youtube.js"
       ],
@@ -85,6 +86,7 @@
         "https://www.rumble.com/*"
       ],
       "js": [
+        "lib/shared.js",
         "content/common.js",
         "content/rumble.js"
       ],

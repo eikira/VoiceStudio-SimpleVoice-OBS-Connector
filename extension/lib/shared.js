@@ -10,7 +10,6 @@
   var ENGINE_NAMES = { voicestudio: 'VoiceStudio', simplevoice: 'SimpleVoice OBS' };
   // SimpleVoice OBS has one model and always answers with WAV; it runs on the relay's own address.
   var SIMPLEVOICE_MODEL = 'omnivoice';
-  var SIMPLEVOICE_MIN_CLONE_SPEED = 0.8;
 
   var DEFAULTS = {
     enabled: true,
@@ -42,7 +41,7 @@
     maxQueue: 5,             // how many chat lines may wait in OBS; the oldest waiting one is dropped
     ignoredNames: 'Nightbot\nStreamElements\nStreamlabs\nMoobot\nFossabot\nWizebot',
     blockedWords: '',
-    rumbleKey: '' // Rumble Live Stream API key: needed for "only subscribers" voices (never exported, never sent to the relay)
+    rumbleKey: '' // Rumble Live Stream API key: the sure check for permission levels (never exported, never sent to the relay)
   };
 
   // VoiceStudio's voice list also holds 13 fixed names (alloy, ash, nova ...) that are not voices: each one only
@@ -54,7 +53,7 @@
     });
   }
 
-  // What each program keeps for itself (sections 2, 3 and 4 of the settings): the speech defaults,
+  // What each program keeps for itself (sections 2, 3 and 5 of the settings): the speech defaults,
   // the commands and the read-all-chat setup. Everything else (addresses, OBS ID, behaviour) is shared.
   var PROFILE_KEYS = ['model', 'format', 'speed', 'mappings',
     'readAll', 'allVoiceMode', 'allVoice', 'allVoiceName', 'allVoices', 'allSayName', 'allNameVoice', 'allNameVoiceName',
@@ -90,7 +89,7 @@
   // A command is at most 9 characters including the "!", which the extension adds itself,
   // so the part you type is at most 8.
   var MAX_COMMAND_CHARS = 8;
-  var CMD_RE = /^!([A-Za-z0-9_\-À-￿]+)(?:[\s ]+([\s\S]*))?$/;
+  var CMD_RE = /^!([A-Za-z0-9_\-\u00c0-\uffff]+)(?:[\s\u00a0]+([\s\S]*))?$/;
 
   function trimUrl(u) {
     return String(u || '').trim().replace(/\/+$/, '');
@@ -124,12 +123,12 @@
     if (len > MAX_COMMAND_CHARS) {
       return 'Command "!' + c + '" is too long. Maximum is ' + MAX_COMMAND_CHARS + ' characters.';
     }
-    if (!/^[A-Za-z0-9_\-À-￿]+$/.test(c)) return 'Command "!' + c + '" may only contain letters, numbers, - and _.';
+    if (!/^[A-Za-z0-9_\-\u00c0-\uffff]+$/.test(c)) return 'Command "!' + c + '" may only contain letters, numbers, - and _.';
     return '';
   }
 
   function cleanText(text) {
-    return String(text || '').replace(/[​-‍﻿]/g, '').replace(/\s+/g, ' ').trim();
+    return String(text || '').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim();
   }
 
   function truncate(text, max) {
@@ -210,9 +209,8 @@
   }
 
   // What the extension sends to the relay.
-  function buildPayload(cfg, result, meta) {
+  function basePayload(cfg, body, meta, command) {
     meta = meta || {};
-    var body = speechBody(cfg, result.mapping, result.spoken);
     var payload = {
       endpoint: speechEndpoint(cfg),
       model: body.model,
@@ -221,10 +219,14 @@
       text: body.input,
       user: meta.user || '',
       platform: meta.platform || '',
-      command: result.command
+      command: command
     };
     if (typeof body.speed === 'number') payload.speed = body.speed;
     return payload;
+  }
+
+  function buildPayload(cfg, result, meta) {
+    return basePayload(cfg, speechBody(cfg, result.mapping, result.spoken), meta, result.command);
   }
 
   function overlayUrl(cfg) {
@@ -352,7 +354,7 @@
         voiceName: shortText(m.voiceName, 200),
         speed: s === null ? '' : s.toFixed(1),
         model: shortText(m.model, 100),
-        access: m.access === 'subs' ? 'subs' : 'everyone' // who may use this voice: everyone, or only subscribers (and the admin)
+        access: normalizeLevel(m.access) // who may use this voice (see LEVELS)
       });
     });
     return out;
@@ -509,20 +511,9 @@
 
   function buildChatPayload(cfg, spoken, voice, meta, withName) {
     meta = meta || {};
-    var body = speechBody(cfg, { voice: voice, model: '', speed: '' }, spoken);
-    var payload = {
-      endpoint: speechEndpoint(cfg),
-      model: body.model,
-      voice: body.voice,
-      format: body.response_format,
-      text: body.input,
-      user: meta.user || '',
-      platform: meta.platform || '',
-      command: '',
-      kind: 'chat',
-      maxQueue: clampInt(cfg.maxQueue, 1, 100, DEFAULTS.maxQueue)
-    };
-    if (typeof body.speed === 'number') payload.speed = body.speed;
+    var payload = basePayload(cfg, speechBody(cfg, { voice: voice, model: '', speed: '' }, spoken), meta, '');
+    payload.kind = 'chat';
+    payload.maxQueue = clampInt(cfg.maxQueue, 1, 100, DEFAULTS.maxQueue);
     if (withName) {
       var introText = spokenName(meta.user) + ' says';
       if (cfg.allNameVoice && cfg.allNameVoice !== voice) {
@@ -537,7 +528,7 @@
   }
 
   // What the relay answered to GET /info (null if it could not be read) -> { ok, reason, version }.
-  // reason: 'old' (older than 0.0.7 or no /info at all). 'down' is set by the caller when nothing answered.
+  // reason: 'old' (protocol below 2, no /info, or for VoiceStudio no voicestudio address in /info). 'down' is set by the caller when nothing answered.
   function checkRelayInfo(info, engine) {
     var version = info && typeof info.version === 'string' ? info.version : '';
     var name = info && typeof info.name === 'string' ? info.name : '';
@@ -571,12 +562,12 @@
       if (gate.reason === 'old') {
         return 'The program on the relay address is too old or is not SimpleVoice OBS. This extension needs SimpleVoice OBS 1.0.0 or newer and will not speak anything until you update it.';
       }
-      return 'SimpleVoice OBS is not running or not reachable' + where + ' (' + (gate.error || 'no answer') + '). Start SimpleVoice OBS; the extension will not speak anything until it is running. Using VoiceStudio with the standalone relay instead? Choose VoiceStudio in the settings (section 2). The program on another computer? Set its address as Relay address, or use Detect relay.';
+      return 'SimpleVoice OBS is not running or not reachable' + where + ' (' + (gate.error || 'no answer') + '). Start SimpleVoice OBS; the extension will not speak anything until it is running. Using VoiceStudio with the standalone relay instead? Choose VoiceStudio in the settings (section 2). The program on another computer? Paste its pairing code in the Pairing section, or set its address as Relay address.';
     }
     if (gate.reason === 'old') {
       return 'Your relay' + (gate.version ? ' (version ' + gate.version + ')' : '') + ' is too old. This extension needs relay ' + RELAY_MIN_VERSION + ' or newer and will not speak anything until you update it.';
     }
-    return 'The relay is not running or not reachable' + where + ' (' + (gate.error || 'no answer') + '). Using SimpleVoice OBS instead? Choose it in the settings (section 2). The relay on another computer? Set its address as Relay address, or use Detect relay. This extension needs relay ' + RELAY_MIN_VERSION + ' or newer running and will not speak anything until it is.';
+    return 'The relay is not running or not reachable' + where + ' (' + (gate.error || 'no answer') + '). Using SimpleVoice OBS instead? Choose it in the settings (section 2). The relay on another computer? Set its address as Relay address. This extension needs relay ' + RELAY_MIN_VERSION + ' or newer running and will not speak anything until it is.';
   }
 
   // ---- finding out which program is running ---------------------------------------------------
@@ -644,9 +635,9 @@
     return { engine: cur, change: false, note: 'none' };
   }
 
-  // ---- Rumble: "only subscribers" voices ---------------------------------------------------------
-  // The name shown in the chat is compared with the channel's own account name (the admin) and with the
-  // list of subscribers from the Rumble Live Stream API. Needs the user's own API key.
+  // ---- Rumble Live Stream API ---------------------------------------------------------------------
+  // The subscriber list and the channel's own account name (the owner), for the permission levels. Needs the
+  // user's own API key.
   var RUMBLE_API = 'https://rumble.com/-livestream-api/get-data';
   var MAX_SUBSCRIBERS = 20000;
 
@@ -692,95 +683,94 @@
     return parsed.names.indexOf(u) !== -1 ? 'subscriber' : '';
   }
 
-  // May this command be used? A voice for everyone: yes. A voice for subscribers: only on Rumble,
-  // only with the key, and only when the API shows the account is a subscriber or the admin.
-  function needsSubscriber(mapping) { return !!mapping && mapping.access === 'subs'; }
-
-  // ---- finding the relay in the network ---------------------------------------------------------
-  // Only private ranges are searched: 192.168.x.x, 10.x.x.x and 172.16-31.x.x. The port is the one in
-  // the Relay address (default 8787): a relay on another port is not found.
-  // Quick search: this PC and the usual home-router networks. Own network: the first three numbers the user typed.
-  // Wider search: every network of 192.168.x.x, then 10.0.x.x and 172.16.x.x (many requests, can be cancelled).
-  var COMMON_NETS = ['192.168.0', '192.168.1', '192.168.2', '192.168.178', '192.168.100', '192.168.10', '192.168.50',
-    '10.0.0', '10.0.1', '10.10.10', '10.1.1', '10.0.2', '172.16.0', '172.16.1'];
-
-  // "10.10.10" (or "10.10.10.x", "10.10.10.0") -> "10.10.10", or '' when it is not three numbers in a private range.
-  function parseNet(text) {
-    var m = /^\s*(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\.(?:x|\*|0|\d{1,3}))?\s*$/i.exec(String(text || ''));
-    if (!m) return '';
-    var a = +m[1], b = +m[2], c = +m[3];
-    if (a > 255 || b > 255 || c > 255) return '';
-    var ok = a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
-    return ok ? a + '.' + b + '.' + c : '';
+  // ---- permission levels: who may use a voice or a soundbite --------------------------------------
+  // A ladder: someone who reaches a level also reaches every level below it. 'subs' keeps the name it had
+  // when it was the only restriction. The whale levels are sitewide on Rumble (what the person gave to Rumble
+  // in total, not to this channel). Admin is also Rumble's own staff; the channel owner is found by name.
+  var LEVELS = [
+    { id: 'everyone', label: 'Everyone' },
+    { id: 'subs', label: 'Subscribers and above' },
+    { id: 'supporter', label: 'Rumble supporter, gray whale and above (sitewide)' },
+    { id: 'supporter-plus', label: 'Rumble supporter+, yellow whale and above (sitewide)' },
+    { id: 'supporter-plus-plus', label: 'Rumble supporter++, blue whale and above (sitewide)' },
+    { id: 'moderator', label: 'Moderators and above' },
+    { id: 'admin', label: 'Admins and above' },
+    { id: 'owner', label: 'Only the channel owner' }
+  ];
+  function levelRank(id) {
+    for (var i = 0; i < LEVELS.length; i++) if (LEVELS[i].id === id) return i;
+    return 0;
+  }
+  function normalizeLevel(v) { return LEVELS[levelRank(v)].id === v ? v : 'everyone'; }
+  function levelName(id) { return LEVELS[levelRank(id)].label; }
+  // The pairing code from the SimpleVoice OBS panel: SVOBS1-<base64url JSON {a: address, s: secret}>-<4 check characters>.
+  // Returns {address, secret} or null; a plain secret is not a code.
+  function parsePairCode(text) {
+    var m = /^SVOBS1-([A-Za-z0-9_-]+)-([A-Z0-9]{4})$/.exec(String(text || '').trim());
+    if (!m) return null;
+    var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    var crc = -1;
+    for (var i = 0; i < m[1].length; i++) {
+      crc ^= m[1].charCodeAt(i);
+      for (var k = 0; k < 8; k++) crc = (crc >>> 1) ^ (0xEDB88320 & -(crc & 1));
+    }
+    crc = (crc ^ -1) >>> 0;
+    var check = '';
+    for (var j = 0; j < 4; j++) check += alphabet.charAt((crc >>> (5 * j)) & 31);
+    if (check !== m[2]) return null;
+    try {
+      var b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      var o = JSON.parse(atob(b64));
+      if (!o || typeof o.a !== 'string' || typeof o.s !== 'string' || !o.s) return null;
+      return { address: trimUrl(o.a), secret: o.s };
+    } catch (e) { return null; }
   }
 
-  function hostsOfNet(net) {
-    var out = [];
-    for (var i = 1; i <= 254; i++) out.push(net + '.' + i);
+  // The level a list of badges shows (API names like "whale-blue" or the names read from the chat page).
+  function badgeLevel(badges) {
+    var best = 0;
+    (badges || []).forEach(function (b) {
+      var t = String(b).toLowerCase(), r = 0;
+      if (t.indexOf('admin') !== -1) r = 6;
+      else if (t.indexOf('moderator') !== -1) r = 5;
+      else if (t.indexOf('whale') !== -1 && t.indexOf('blue') !== -1 || t.indexOf('supporter++') !== -1) r = 4;
+      else if (t.indexOf('whale') !== -1 && t.indexOf('yellow') !== -1 || t.indexOf('supporter+') !== -1) r = 3;
+      else if (t.indexOf('whale') !== -1 || t.indexOf('supporter') !== -1) r = 2;
+      else if (t.indexOf('subscriber') !== -1 || t === 'sub' || t.indexOf('recurring_subscription') !== -1) r = 1;
+      if (r > best) best = r;
+    });
+    return best;
+  }
+  // The highest level found, from the badges and from Rumble's lists ('admin' there is the channel's own account).
+  function chatterRank(badges, group) {
+    return Math.max(badgeLevel(badges), group === 'admin' ? 7 : group === 'subscriber' ? 1 : 0);
+  }
+  function levelAllows(need, rank) { return rank >= levelRank(need); }
+  // Soundbite levels by lower-case name: the old "subscribers only" list plus the per-clip levels.
+  function soundbiteLevels(subsList, levels) {
+    var out = {};
+    (Array.isArray(subsList) ? subsList : []).forEach(function (n) { out[String(n).toLowerCase()] = 'subs'; });
+    Object.keys(levels && typeof levels === 'object' ? levels : {}).forEach(function (n) { out[n.toLowerCase()] = normalizeLevel(levels[n]); });
+    Object.keys(out).forEach(function (n) { if (out[n] === 'everyone') delete out[n]; });
     return out;
   }
 
-  // The list of addresses to ask. mode: 'quick' | 'net' (with opts.net) | 'wide'. `first` goes first (the address used now).
-  function scanHosts(mode, opts) {
-    opts = opts || {};
-    var nets = [];
-    var seen = {};
-    function add(n) { if (n && !seen[n]) { seen[n] = true; nets.push(n); } }
-    if (mode === 'net') add(parseNet(opts.net));
-    else if (mode === 'wide') {
-      for (var c = 0; c < 256; c++) add('192.168.' + c);
-      for (var d = 0; d < 256; d++) add('10.0.' + d);
-      for (var e = 0; e < 256; e++) add('172.16.' + e);
-    } else COMMON_NETS.forEach(add);
-    var hosts = ['127.0.0.1'];
-    var seenHost = { '127.0.0.1': true };
-    nets.forEach(function (n) { hostsOfNet(n).forEach(function (h) { if (!seenHost[h]) { seenHost[h] = true; hosts.push(h); } }); });
-    if (opts.first && /^\d+\.\d+\.\d+\.\d+$/.test(opts.first) && (opts.first === '127.0.0.1' || parseNet(opts.first))) { // private addresses only
-      hosts = hosts.filter(function (h) { return h !== opts.first; });
-      hosts.unshift(opts.first);
+  // A soundbite that is renamed or removed in SimpleVoice OBS keeps its level: move or drop the entry (levels is the
+  // saved map, keyed by lower-case name; the result is a new map).
+  function moveSoundbiteLevel(levels, from, to) {
+    var out = {};
+    Object.keys(levels && typeof levels === 'object' ? levels : {}).forEach(function (n) { out[n] = levels[n]; });
+    var a = String(from || '').toLowerCase(), b = String(to || '').toLowerCase();
+    if (a in out) {
+      var lv = out[a];
+      delete out[a];
+      if (b) out[b] = lv;
     }
-    return hosts;
+    return out;
   }
-
-  // Is this /info answer from one of our relays? Returns { name, version, listening, adapter } or null.
-  function relayFromInfo(d) {
-    if (!d || typeof d !== 'object' || d.ok !== true || typeof d.version !== 'string' || typeof d.protocol !== 'number' || d.protocol < RELAY_MIN_PROTOCOL) return null;
-    var name = typeof d.name === 'string' && d.name ? d.name.slice(0, 60) : 'Relay (older version)';
-    return { name: name, version: d.version.slice(0, 20), listening: typeof d.listening === 'string' ? d.listening.slice(0, 64) : '', adapter: typeof d.adapter === 'string' ? d.adapter.slice(0, 80) : '' };
-  }
-
-  // Asks every host for GET /info on `port`. fetchFn is fetch (or a fake in the tests).
-  // opts: { concurrency, timeoutMs, onProgress(done,total), onFound(entry), isCancelled() }.
-  // Resolves to { found: [{ host, port, name, version, listening, adapter }], done, total, cancelled }.
-  function scanForRelays(fetchFn, hosts, port, opts) {
-    opts = opts || {};
-    var conc = opts.concurrency || 48;
-    var timeoutMs = opts.timeoutMs || 900;
-    var found = [], next = 0, done = 0, total = hosts.length;
-    function one(host) {
-      var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs) : null;
-      return Promise.resolve().then(function () {
-        return fetchFn('http://' + host + ':' + port + '/info', { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
-      }).then(function (r) { return r && r.ok ? r.json() : null; }).then(function (d) {
-        var info = relayFromInfo(d);
-        if (info) { var e = Object.assign({ host: host, port: String(port) }, info); found.push(e); if (opts.onFound) opts.onFound(e); }
-      }, function () { /* nothing there */ }).then(function () {
-        if (timer) clearTimeout(timer);
-        done++;
-        if (opts.onProgress) opts.onProgress(done, total);
-      });
-    }
-    function worker() {
-      if (next >= total || (opts.isCancelled && opts.isCancelled())) return Promise.resolve();
-      return one(hosts[next++]).then(worker);
-    }
-    var workers = [];
-    for (var i = 0; i < Math.min(conc, total); i++) workers.push(worker());
-    return Promise.all(workers).then(function () {
-      return { found: found, done: done, total: total, cancelled: !!(opts.isCancelled && opts.isCancelled()) };
-    });
-  }
+  // Largest recording or sound the extension sends to SimpleVoice OBS (the relay refuses more).
+  var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
   // What the relay says about where it listens (from /info): a line for the settings page.
   function listeningText(info) {
@@ -789,14 +779,12 @@
     return info.listening + (info.adapter ? ' (' + info.adapter + ')' : '');
   }
 
-
   // ---- soundbites: :name: in a message (Rumble writes its emotes this way) -----------------------
-  var EMOTE_RE = /:([A-Za-z0-9_-]{1,40}):/g;
+  var EMOTE_RE = /:((?:[rR]\+)?[A-Za-z0-9_-]{1,40}):/g; // r+ is how Rumble writes its own emotes
   // True when the message holds nothing but known soundbite emotes (and spaces). Such a message is
   // sent to the relay even when "Read all chat" is off; the relay plays the clips and says nothing.
   function soundbiteOnly(text, names) {
-    var known = {};
-    (names || []).forEach(function (n) { known[String(n).toLowerCase()] = true; });
+    var known = knownMap(names);
     var found = 0;
     var rest = cleanText(text).replace(EMOTE_RE, function (all, name) {
       if (known[name.toLowerCase()]) { found++; return ' '; }
@@ -804,31 +792,246 @@
     });
     return found > 0 && rest.trim() === '';
   }
-  // True when the message holds at least one known soundbite emote (the chat page forwards it).
-  function hasSoundbite(text, names) {
-    var known = {};
-    (names || []).forEach(function (n) { known[String(n).toLowerCase()] = true; });
-    var m;
-    EMOTE_RE.lastIndex = 0;
-    while ((m = EMOTE_RE.exec(String(text || '')))) { if (known[m[1].toLowerCase()]) return true; }
-    return false;
+
+  // ---- the emote list of a Rumble chat page (to add soundbites) --------------------------------
+  // The page starts its chat with RumbleChat( ..., {items:[{id,title,channel_id,emotes:[{name,is_subs_only,
+  // position,file}]}]}, ...). That is JavaScript, not JSON: its keys have no quotes.
+  var SB_NAME_RE = /^(?:[rR]\+)?[A-Za-z0-9_-]{1,40}$/; // the same rule as the relay's
+  function soundbiteNameOk(name) { return SB_NAME_RE.test(String(name || '')); }
+  // What an address in the "Add a soundbite" box is: { platform, url }. url is the page to read the emotes from
+  // ('' when no list can be read for that platform or the address is not complete). YouTube: the chat popout page of the stream.
+  function emoteSource(text) {
+    var u;
+    try { u = new URL(String(text || '').trim()); } catch (e) { return { platform: '', url: '' }; }
+    if (u.protocol !== 'https:') return { platform: '', url: '' };
+    var h = u.hostname.toLowerCase().replace(/^(www|m|studio)\./, '');
+    if (h === 'rumble.com') return { platform: 'rumble', url: u.href };
+    if (h === 'twitch.tv') return { platform: 'twitch', url: '' };
+    if (h === 'kick.com') return { platform: 'kick', url: '' };
+    if (h === 'youtube.com' || h === 'youtu.be') {
+      var id = u.searchParams.get('v') || '';
+      var m = /^\/(?:live|embed|shorts)\/([\w-]{11})(?:\/|$)/.exec(u.pathname);
+      if (!id && m) id = m[1];
+      if (!id && h === 'youtu.be') id = u.pathname.slice(1, 12);
+      return { platform: 'youtube', url: /^[\w-]{11}$/.test(id) ? 'https://www.youtube.com/live_chat?is_popout=1&v=' + id : '' };
+    }
+    return { platform: '', url: '' };
   }
 
+  // From the "{" at start to its closing "}" as JSON text (unquoted keys get quotes), or '' if it is not closed.
+  function jsObjectToJson(src, start) {
+    var out = '', depth = 0, i = start, q = false;
+    while (i < src.length) {
+      var c = src[i];
+      if (q) {
+        out += c;
+        if (c === '\\') { out += src[i + 1] || ''; i += 2; continue; }
+        if (c === '"') q = false;
+        i++;
+        continue;
+      }
+      if (c === '"') { q = true; out += c; i++; continue; }
+      if (c === '{' || c === '[') depth++;
+      if (c === '}' || c === ']') {
+        depth--;
+        out += c;
+        i++;
+        if (depth === 0) return out;
+        continue;
+      }
+      var m = /^[A-Za-z_$][\w$]*/.exec(src.slice(i, i + 40));
+      if (m) {
+        var after = src.slice(i + m[0].length).match(/^\s*(.)/);
+        out += after && after[1] === ':' ? '"' + m[0] + '"' : m[0];
+        i += m[0].length;
+        continue;
+      }
+      out += c;
+      i++;
+    }
+    return '';
+  }
+
+  // The emote groups of a chat page: [{ title, channel, sitewide, emotes: [{ name, subsOnly, file }] }].
+  // The channel's own groups come first, Rumble's sitewide group last. Returns { error } when the page has no list.
+  function parseEmoteGroups(html) {
+    html = String(html || '');
+    var from = html.indexOf('RumbleChat(');
+    var m = /\{items:\[\{id:\d+,title:/.exec(from < 0 ? html : html.slice(from));
+    if (!m) return { error: 'This page has no emote list.' };
+    var data;
+    try { data = JSON.parse(jsObjectToJson(html, (from < 0 ? 0 : from) + m.index)); } catch (e) { data = null; }
+    if (!data || !Array.isArray(data.items)) return { error: 'The emote list on this page could not be read.' };
+    var groups = data.items.map(function (g) {
+      var title = String(g.title || '');
+      return {
+        title: title,
+        channel: title.replace(/\s+Emotes$/i, ''),
+        sitewide: /^Rumble Emotes$/i.test(title),
+        emotes: (Array.isArray(g.emotes) ? g.emotes : []).filter(function (e) { return e && e.name; }).map(function (e) {
+          return { name: String(e.name), subsOnly: e.is_subs_only === true, file: String(e.file || '') };
+        })
+      };
+    });
+    groups.sort(function (a, b) { return (a.sitewide ? 1 : 0) - (b.sitewide ? 1 : 0); });
+    return { groups: groups };
+  }
+
+  // The custom emoji of a YouTube live chat page. YouTube has no list for them in its API; the chat page itself
+  // holds the picker's emoji in its start data (ytInitialData). Every object there that says isCustomEmoji is one.
+  // Returns { groups } like parseEmoteGroups, or { error }. Written from how other tools read this data, not yet
+  // tried on a real YouTube page.
+  function parseYouTubeEmoji(text) {
+    text = String(text || '');
+    var at = text.indexOf('ytInitialData');
+    var br = at < 0 ? -1 : text.indexOf('{', at);
+    if (br < 0) return { error: 'This page has no YouTube chat data.' };
+    var data;
+    try { data = JSON.parse(jsObjectToJson(text, br)); } catch (e) { data = null; }
+    if (!data || typeof data !== 'object') return { error: 'The chat data on this page could not be read.' };
+    var byChannel = {}, order = [], seen = {};
+    (function walk(o, depth) {
+      if (!o || typeof o !== 'object' || depth > 40) return;
+      if (!Array.isArray(o) && o.isCustomEmoji === true && o.image && Array.isArray(o.image.thumbnails) && o.image.thumbnails.length) {
+        var short = Array.isArray(o.shortcuts) && o.shortcuts.length ? String(o.shortcuts[0]) : '';
+        var label = o.image.accessibility && o.image.accessibility.accessibilityData ? String(o.image.accessibility.accessibilityData.label || '') : '';
+        var name = (short || label).replace(/:/g, '').trim();
+        var url = String(o.image.thumbnails[o.image.thumbnails.length - 1].url || '');
+        if (name && /^https:\/\//.test(url) && !seen[name.toLowerCase()]) {
+          seen[name.toLowerCase()] = true;
+          var id = String(o.emojiId || '');
+          var chan = id.indexOf('/') > 0 ? id.slice(0, id.indexOf('/')) : '';
+          if (!byChannel[chan]) { byChannel[chan] = []; order.push(chan); }
+          byChannel[chan].push({ name: name, subsOnly: false, file: url });
+        }
+      }
+      Object.keys(o).forEach(function (k) { walk(o[k], depth + 1); });
+    })(data, 0);
+    if (!order.length) return { error: 'This chat page has no custom emoji (members-only emoji only show when you are signed in and a member).' };
+    return { groups: order.map(function (c) {
+      return { title: 'YouTube emoji', channel: c ? 'YouTube channel ' + c : 'YouTube', sitewide: false, emotes: byChannel[c] };
+    }) };
+  }
+
+  // ---- soundbite emotes in a text -----------------------------------------------------------
+  function knownMap(names) {
+    var known = {};
+    (names || []).forEach(function (n) { known[String(n).toLowerCase()] = true; });
+    return known;
+  }
+  // The :name: parts of a text whose name is in the list (as written, in order).
+  function emoteTokens(text, names) {
+    var known = knownMap(names), out = [], m;
+    EMOTE_RE.lastIndex = 0;
+    while ((m = EMOTE_RE.exec(String(text || '')))) { if (known[m[1].toLowerCase()]) out.push(m[0]); }
+    return out;
+  }
+  // The :name: parts that are NOT in the list (an emote the extension has no clip for, or a clip it does not know yet).
+  function unknownEmotes(text, names) {
+    var known = knownMap(names), out = [], m;
+    EMOTE_RE.lastIndex = 0;
+    while ((m = EMOTE_RE.exec(String(text || '')))) { if (!known[m[1].toLowerCase()]) out.push(m[0]); }
+    return out;
+  }
+  // ---- spam limits for soundbites -------------------------------------------------------------
+  // clip: seconds before the SAME clip may play again, no matter who writes it. gap: seconds after any clip before a
+  // DIFFERENT one may play. 0 turns a limit off. Kept in storage (sbLimits), not in the exported settings.
+  var SB_LIMIT_DEFAULTS = { clip: 20, gap: 10 };
+  function soundbiteLimits(raw) {
+    var out = { clip: SB_LIMIT_DEFAULTS.clip, gap: SB_LIMIT_DEFAULTS.gap };
+    ['clip', 'gap'].forEach(function (k) {
+      var n = raw && raw[k] !== '' && raw[k] !== null ? Number(raw[k]) : NaN;
+      if (isFinite(n)) out[k] = Math.max(0, Math.min(3600, Math.round(n)));
+    });
+    return out;
+  }
+  // Goes through the clips of one message in order. A clip that is not allowed yet is taken out of the text (the rest of the
+  // message stays). state = {last: {name: ms}, any: {name, at}}; the returned state is the one to keep.
+  function applyClipLimits(text, names, limits, state, now) {
+    var known = knownMap(names), st = { last: Object.assign({}, state && state.last), any: state && state.any ? { name: state.any.name, at: state.any.at } : null };
+    var lim = soundbiteLimits(limits), dropped = [];
+    var out = String(text || '').replace(EMOTE_RE, function (all, name) {
+      var key = String(name).toLowerCase();
+      if (!known[key]) return all;
+      var sameWait = lim.clip > 0 && st.last[key] && now - st.last[key] < lim.clip * 1000;
+      var gapWait = lim.gap > 0 && st.any && st.any.name !== key && now - st.any.at < lim.gap * 1000;
+      if (sameWait || gapWait) { dropped.push(key); return ' '; }
+      st.last[key] = now;
+      st.any = { name: key, at: now };
+      return all;
+    }).replace(/[ \t]{2,}/g, ' ').trim();
+    Object.keys(st.last).forEach(function (k) { if (now - st.last[k] > 3600 * 1000) delete st.last[k]; });
+    return { text: out, dropped: dropped, state: st };
+  }
+
+  // The text without the :name: parts of the listed names.
+  function dropEmotes(text, names) {
+    var drop = knownMap(names);
+    return String(text || '').replace(EMOTE_RE, function (all, name) { return drop[name.toLowerCase()] ? ' ' : all; })
+      .replace(/[ \t]{2,}/g, ' ').trim();
+  }
+
+  // ---- Rumble chat from the Live Stream API -------------------------------------------------
+  // The API lists the last chat messages of each live stream (newest first) with the badges of the
+  // writer and the emotes already written as :name:. The state remembers how often each message was
+  // seen, so two identical messages in the same second are both counted, and a message is never
+  // handed out twice. The first call only learns what is there. A message older than 20 seconds
+  // (by Rumble's own clock) is never handed out. Returns the new messages, oldest first.
+  var RUMBLE_MAX_AGE = 20;
+  function rumbleNewMessages(state, data) {
+    var list = [];
+    var nowSec = data && Number(data.now) > 0 ? Number(data.now) : Math.floor(Date.now() / 1000);
+    ((data && Array.isArray(data.livestreams)) ? data.livestreams : []).forEach(function (ls) {
+      var msgs = ls && ls.chat && Array.isArray(ls.chat.recent_messages) ? ls.chat.recent_messages : [];
+      for (var i = msgs.length - 1; i >= 0; i--) {
+        var m = msgs[i];
+        if (!m || typeof m !== 'object') continue;
+        var text = typeof m.text === 'string' ? m.text : '';
+        var at = Date.parse(m.created_on);
+        list.push({
+          base: [ls.id, m.username, m.created_on, text].join('|'),
+          user: String(m.username || ''), text: text, badges: Array.isArray(m.badges) ? m.badges.map(String) : [],
+          age: isFinite(at) ? nowSec - Math.floor(at / 1000) : 0
+        });
+      }
+    });
+    var counts = {};
+    list.forEach(function (m) { counts[m.base] = (counts[m.base] || 0) + 1; });
+    var out = [], used = {};
+    list.forEach(function (m) {
+      used[m.base] = (used[m.base] || 0) + 1;
+      var before = state.seen[m.base] || 0;
+      if (used[m.base] > before && state.primed && m.age <= RUMBLE_MAX_AGE && m.text.trim()) out.push(m);
+    });
+    state.seen = counts;
+    state.primed = true;
+    return out;
+  }
   var api = {
+    emoteTokens: emoteTokens,
+    unknownEmotes: unknownEmotes,
+    dropEmotes: dropEmotes,
+    rumbleNewMessages: rumbleNewMessages,
     soundbiteOnly: soundbiteOnly,
-    hasSoundbite: hasSoundbite,
     realVoices: realVoices,
     RUMBLE_API: RUMBLE_API,
     nameKey: nameKey,
     cleanRumbleKey: cleanRumbleKey,
     parseRumbleAnswer: parseRumbleAnswer,
     rumbleGroup: rumbleGroup,
-    needsSubscriber: needsSubscriber,
-    COMMON_NETS: COMMON_NETS,
-    parseNet: parseNet,
-    scanHosts: scanHosts,
-    relayFromInfo: relayFromInfo,
-    scanForRelays: scanForRelays,
+    LEVELS: LEVELS,
+    levelRank: levelRank,
+    normalizeLevel: normalizeLevel,
+    levelName: levelName,
+    badgeLevel: badgeLevel,
+    parsePairCode: parsePairCode,
+    soundbiteLimits: soundbiteLimits,
+    applyClipLimits: applyClipLimits,
+    chatterRank: chatterRank,
+    levelAllows: levelAllows,
+    soundbiteLevels: soundbiteLevels,
+    moveSoundbiteLevel: moveSoundbiteLevel,
+    MAX_UPLOAD_BYTES: MAX_UPLOAD_BYTES,
     listeningText: listeningText,
     PROFILE_KEYS: PROFILE_KEYS,
     profileOf: profileOf,
@@ -837,7 +1040,6 @@
     ENGINES: ENGINES,
     ENGINE_NAMES: ENGINE_NAMES,
     SIMPLEVOICE_MODEL: SIMPLEVOICE_MODEL,
-    SIMPLEVOICE_MIN_CLONE_SPEED: SIMPLEVOICE_MIN_CLONE_SPEED,
     isSimpleVoice: isSimpleVoice,
     engineName: engineName,
     speechBase: speechBase,
@@ -885,6 +1087,10 @@
     buildPayload: buildPayload,
     overlayUrl: overlayUrl,
     permissionPattern: permissionPattern,
+    soundbiteNameOk: soundbiteNameOk,
+    emoteSource: emoteSource,
+    parseYouTubeEmoji: parseYouTubeEmoji,
+    parseEmoteGroups: parseEmoteGroups,
     isValidHttpUrl: isValidHttpUrl
   };
 

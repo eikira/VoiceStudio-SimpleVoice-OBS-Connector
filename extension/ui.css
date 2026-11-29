@@ -11,7 +11,7 @@ h2 { font-size: 15px; margin: 0 0 10px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
 label { display: block; font-weight: 600; margin: 10px 0 4px; }
 label.inline { display: flex; align-items: center; gap: 8px; font-weight: 500; margin: 8px 0; }
-input[type=text], input[type=number], select { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
+input[type=text], input[type=password], input[type=number], select { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
 input[readonly] { opacity: .9; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .note { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
@@ -67,9 +67,33 @@ body:not(.sv) .svOnly { display: none !important; }
 html.ff .crOnly { display: none !important; }
 html:not(.ff) .ffOnly { display: none !important; }
 
-/* prominent notices and the relay search */
-.warnbox { border: 2px solid var(--bad); background: rgba(192,57,43,.12); border-radius: 8px; padding: 8px 10px; margin: 8px 0; font-weight: 600; font-size: 13px; }
-.detect { margin-top: 10px; border: 1px solid var(--line, #3a3f48); border-radius: 8px; padding: 8px 10px; }
-.detect summary { cursor: pointer; }
-.found { display: flex; gap: 8px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
 .mappings select.who { width: 100%; }
+
+.emoteDd { position: relative; margin-top: 6px; }
+.emoteDd > button { width: 100%; text-align: left; }
+#emoteList { position: absolute; z-index: 5; left: 0; right: 0; max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: Canvas; color: CanvasText; padding: 4px; }
+#emoteList .grp { font-size: 12px; color: var(--muted); padding: 6px 6px 2px; font-weight: 600; }
+#emoteList button { display: flex; width: 100%; align-items: center; gap: 8px; border: 0; text-align: left; }
+#emoteList button img.em { width: 24px; height: 24px; object-fit: contain; }
+#emoteList button img.sub { width: 16px; height: 16px; margin-left: auto; }
+#emoteList button:disabled { opacity: .45; cursor: not-allowed; }
+
+.needSecret { font-size: 11.5px; color: var(--muted); margin: 4px 0 0; }
+button:disabled, input:disabled, select:disabled, textarea:disabled { opacity: .45; cursor: not-allowed; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+button:disabled:hover { border-color: var(--line); }
+
+/* notes: short lines, folded away behind "Info" */
+details.info { margin: 4px 0 6px; }
+details.info > summary { cursor: pointer; color: var(--muted); font-size: 12px; width: max-content; list-style: none; }
+details.info > summary::-webkit-details-marker { display: none; }
+details.info > summary::before { content: "\25B8  "; }
+details.info[open] > summary::before { content: "\25BE  "; }
+details.info > .lines { color: var(--muted); font-size: 12.5px; margin: 4px 0 0 14px; border-left: 2px solid var(--line); padding-left: 10px; }
+details.info > .lines > div { margin: 2px 0; }
+.plainLines { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
+.plainLines > div { margin: 2px 0; }
+
+details.addbox { margin: 10px 0 4px; }
+details.addbox > summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+details.addbox.nogo > summary { cursor: default; color: var(--muted); pointer-events: none; }
