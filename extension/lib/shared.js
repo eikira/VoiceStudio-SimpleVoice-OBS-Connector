@@ -16,11 +16,8 @@
     engine: 'voicestudio', // 'voicestudio' | 'simplevoice': which program makes the speech
     relayUrl: 'http://127.0.0.1:8787',
     overlayId: '',
-    voiceStudioUrl: 'http://127.0.0.1:3900',
-    model: 'tts-1-hd',
-    format: 'wav',
-    speed: 1,
-    mappings: [], // [{ command, voice, speed, model }]  speed/model blank = use the defaults above
+    model: 'tts-1-hd', // VoiceStudio only: the model that speaks (a command can pick another one)
+    mappings: [], // [{ command, voice, model }]  model blank = use the default model above
     removeCommand: true,
     maxChars: 190,
     cooldownSec: 0,
@@ -53,9 +50,9 @@
     });
   }
 
-  // What each program keeps for itself (sections 2, 3 and 5 of the settings): the speech defaults,
+  // What each program keeps for itself (sections 2, 4 and 5 of the settings): the speech defaults,
   // the commands and the read-all-chat setup. Everything else (addresses, OBS ID, behaviour) is shared.
-  var PROFILE_KEYS = ['model', 'format', 'speed', 'mappings',
+  var PROFILE_KEYS = ['model', 'mappings',
     'readAll', 'allVoiceMode', 'allVoice', 'allVoiceName', 'allVoices', 'allSayName', 'allNameVoice', 'allNameVoiceName',
     'allSkipRepeatName', 'allIgnoreLinks', 'allIgnoreBang', 'allCooldownSec', 'maxQueue', 'ignoredNames', 'blockedWords'];
 
@@ -84,8 +81,6 @@
     return out;
   }
 
-  var SPEED_MIN = 0.5;
-  var SPEED_MAX = 1.5;
   // A command is at most 9 characters including the "!", which the extension adds itself,
   // so the part you type is at most 8.
   var MAX_COMMAND_CHARS = 8;
@@ -97,21 +92,6 @@
 
   function normalizeCommand(c) {
     return String(c || '').trim().replace(/^!+/, '').toLowerCase();
-  }
-
-  // Returns a number in 0.1 steps within the allowed range, or null if blank/invalid.
-  function parseSpeed(value) {
-    if (value === '' || value === null || value === undefined) return null;
-    var n = typeof value === 'number' ? value : parseFloat(String(value).replace(',', '.'));
-    if (!isFinite(n)) return null;
-    return Math.round(Math.min(SPEED_MAX, Math.max(SPEED_MIN, n)) * 10) / 10;
-  }
-
-  // The values offered in the speed dropdowns: "0.5" ... "1.5".
-  function speedChoices() {
-    var out = [];
-    for (var i = Math.round(SPEED_MIN * 10); i <= Math.round(SPEED_MAX * 10); i++) out.push((i / 10).toFixed(1));
-    return out;
   }
 
   // Returns an explanation if the command cannot be saved, or '' if it is fine.
@@ -178,51 +158,32 @@
     return ENGINE_NAMES[isSimpleVoice(cfg) ? 'simplevoice' : 'voicestudio'];
   }
 
-  // The address that answers /v1/audio/voices, /v1/models and /v1/audio/speech.
-  // SimpleVoice OBS is its own relay, so it is the relay address.
+  // The address that answers /v1/audio/voices and /v1/models (and takes the speech request).
+  // SimpleVoice OBS is its own relay, so it is the relay address; VoiceStudio is reached through the relay: relay address + /vs.
   function speechBase(cfg) {
-    // VoiceStudio is reached through the relay too (it knows where VoiceStudio is): relay address + /vs
     return trimUrl(cfg.relayUrl) + (isSimpleVoice(cfg) ? '' : '/vs');
   }
 
-  function speechEndpoint(cfg) {
-    return speechBase(cfg) + '/v1/audio/speech';
-  }
-
-  // The request body VoiceStudio gets for a mapping (also used for the Test button).
+  // What is said and with which voice (and, for VoiceStudio, which model). The format is always WAV; there is no speed.
   function speechBody(cfg, mapping, text) {
-    var body = isSimpleVoice(cfg) ? {
-      model: SIMPLEVOICE_MODEL, // the one model it has; a model saved for VoiceStudio is ignored
+    return {
+      model: isSimpleVoice(cfg) ? SIMPLEVOICE_MODEL : (String(mapping.model || '').trim() || cfg.model || DEFAULTS.model),
       input: text,
-      voice: mapping.voice,
-      response_format: 'wav'
-    } : {
-      model: String(mapping.model || '').trim() || cfg.model || DEFAULTS.model,
-      input: text,
-      voice: mapping.voice,
-      response_format: cfg.format || DEFAULTS.format
+      voice: mapping.voice
     };
-    var speed = parseSpeed(mapping.speed);
-    if (speed === null) speed = parseSpeed(cfg.speed);
-    if (speed !== null) body.speed = speed;
-    return body;
   }
 
-  // What the extension sends to the relay.
+  // What the extension sends to the relay (the relay knows where its program is; no address goes along).
   function basePayload(cfg, body, meta, command) {
     meta = meta || {};
-    var payload = {
-      endpoint: speechEndpoint(cfg),
+    return {
       model: body.model,
       voice: body.voice,
-      format: body.response_format,
       text: body.input,
       user: meta.user || '',
       platform: meta.platform || '',
       command: command
     };
-    if (typeof body.speed === 'number') payload.speed = body.speed;
-    return payload;
   }
 
   function buildPayload(cfg, result, meta) {
@@ -300,7 +261,6 @@
   var EXPORT_FORMAT = 2; // 2: both programs' setups (profiles)
   var MAX_IMPORT_BYTES = 512 * 1024;
   var MAX_MAPPINGS = 200;
-  var FORMATS = ['wav', 'mp3', 'flac', 'opus', 'aac'];
 
   function shortText(v, max) {
     return typeof v === 'string' && v.trim().length > 0 && v.trim().length <= max ? v.trim() : '';
@@ -316,9 +276,7 @@
     var out = {};
     raw = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     out.model = shortText(raw.model, 100) || DEFAULTS.model;
-    out.format = FORMATS.indexOf(raw.format) !== -1 ? raw.format : DEFAULTS.format;
-    var sp = parseSpeed(raw.speed);
-    out.speed = sp === null ? DEFAULTS.speed : sp;
+    // older settings and backups also carry speed and format: they are ignored
     ['readAll', 'allSayName', 'allSkipRepeatName', 'allIgnoreLinks', 'allIgnoreBang'].forEach(function (k) {
       out[k] = typeof raw[k] === 'boolean' ? raw[k] : DEFAULTS[k];
     });
@@ -347,12 +305,10 @@
       var voice = shortText(m.voice, 200);
       if (!voice) { warnings.push((label ? label + ': ' : '') + 'Skipped "!' + c + '": it has no voice.'); return; }
       seen[c] = true;
-      var s = parseSpeed(m.speed);
       out.mappings.push({
         command: c,
         voice: voice,
         voiceName: shortText(m.voiceName, 200),
-        speed: s === null ? '' : s.toFixed(1),
         model: shortText(m.model, 100),
         access: normalizeLevel(m.access) // who may use this voice (see LEVELS)
       });
@@ -369,14 +325,12 @@
     var out = {};
     out.enabled = typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULTS.enabled;
     out.engine = ENGINES.indexOf(raw.engine) !== -1 ? raw.engine : DEFAULTS.engine;
-    ['relayUrl', 'voiceStudioUrl'].forEach(function (k) {
-      var u = typeof raw[k] === 'string' ? trimUrl(raw[k]) : '';
-      if (u && u.length <= 300 && isValidHttpUrl(u)) out[k] = u;
-      else {
-        out[k] = DEFAULTS[k];
-        if (raw[k] !== undefined) warnings.push((k === 'relayUrl' ? 'Relay address' : 'VoiceStudio address') + ' in the file was not valid; the default was used.');
-      }
-    });
+    var ru = typeof raw.relayUrl === 'string' ? trimUrl(raw.relayUrl) : '';
+    if (ru && ru.length <= 300 && isValidHttpUrl(ru)) out.relayUrl = ru;
+    else {
+      out.relayUrl = DEFAULTS.relayUrl;
+      if (raw.relayUrl !== undefined) warnings.push('Relay address in the file was not valid; the default was used.');
+    }
     if (typeof raw.overlayId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(raw.overlayId)) out.overlayId = raw.overlayId;
     else {
       out.overlayId = keepId || '';
@@ -430,8 +384,9 @@
 
   // ---- read all chat ------------------------------------------------------------------------
   var ALL_MODES = ['fixed', 'random', 'perChatter'];
-  var RELAY_MIN_VERSION = '0.1.1';
-  var RELAY_MIN_PROTOCOL = 2;
+  // The relay must be new enough: protocol 4 (signed calls, /info names the program) and at least this version.
+  var RELAY_MIN_PROTOCOL = 4;
+  var RELAY_MIN_VERSIONS = { voicestudio: '0.1.5', simplevoice: '1.1.0' };
   var URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|tv|co|me|ly|xyz|de|ch|uk|us|ru|fm|app|dev|gl|link|cc)\b(?:\/\S*)?/i;
   var EMOJI_RE = /[\p{Extended_Pictographic}\uFE0F\u200D\u20E3\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u{E0020}-\u{E007F}]/gu;
 
@@ -511,15 +466,14 @@
 
   function buildChatPayload(cfg, spoken, voice, meta, withName) {
     meta = meta || {};
-    var payload = basePayload(cfg, speechBody(cfg, { voice: voice, model: '', speed: '' }, spoken), meta, '');
+    var payload = basePayload(cfg, speechBody(cfg, { voice: voice, model: '' }, spoken), meta, '');
     payload.kind = 'chat';
     payload.maxQueue = clampInt(cfg.maxQueue, 1, 100, DEFAULTS.maxQueue);
     if (withName) {
       var introText = spokenName(meta.user) + ' says';
       if (cfg.allNameVoice && cfg.allNameVoice !== voice) {
-        var ib = speechBody(cfg, { voice: cfg.allNameVoice, model: '', speed: '' }, introText);
+        var ib = speechBody(cfg, { voice: cfg.allNameVoice, model: '' }, introText);
         payload.intro = { text: ib.input, voice: ib.voice, model: ib.model };
-        if (typeof ib.speed === 'number') payload.intro.speed = ib.speed;
       } else {
         payload.text = (introText + ': ' + payload.text).slice(0, 2000); // same voice: one clip is enough (the relay accepts 2000 characters)
       }
@@ -527,19 +481,18 @@
     return payload;
   }
 
-  // What the relay answered to GET /info (null if it could not be read) -> { ok, reason, version }.
-  // reason: 'old' (protocol below 2, no /info, or for VoiceStudio no voicestudio address in /info). 'down' is set by the caller when nothing answered.
+  // What the relay answered to GET /info (null if it could not be read) -> { ok, reason, version, kind }.
+  // /info is open: it needs no secret. `kind` is the program the relay serves ('voicestudio' or 'simplevoice'); the relay
+  // decides, so when it differs from `engine` the answer is reason 'other' (the settings then follow the relay).
+  // reason: 'old' (protocol below 3, no kind, or a version below the minimum for that program).
+  // 'down' is set by the caller when nothing answered.
   function checkRelayInfo(info, engine) {
     var version = info && typeof info.version === 'string' ? info.version : '';
-    var name = info && typeof info.name === 'string' ? info.name : '';
-    if (info && typeof info.protocol === 'number' && info.protocol >= RELAY_MIN_PROTOCOL) {
-      // SimpleVoice OBS is selected, but the program at the relay address is the standalone VoiceStudio relay
-      if (engine === 'simplevoice' && /voicestudio/i.test(name)) return { ok: false, reason: 'other', version: version, name: name };
-      // VoiceStudio is reached through the relay: the relay must be one that can do that (its /info names the address it uses)
-      if (engine === 'voicestudio' && typeof info.voicestudio !== 'string') return { ok: false, reason: 'old', version: version };
-      return { ok: true, reason: '', version: version };
-    }
-    return { ok: false, reason: 'old', version: version };
+    var kind = info && (info.kind === 'voicestudio' || info.kind === 'simplevoice') ? info.kind : '';
+    if (!info || typeof info.protocol !== 'number' || info.protocol < RELAY_MIN_PROTOCOL || !kind) return { ok: false, reason: 'old', version: version, kind: kind };
+    if (!parseVersion(version) || newerThan(RELAY_MIN_VERSIONS[kind], version)) return { ok: false, reason: 'old', version: version, kind: kind };
+    if (kind !== engine) return { ok: false, reason: 'other', version: version, kind: kind };
+    return { ok: true, reason: '', version: version, kind: kind };
   }
 
   // The short version for the popup: one sentence. The long one stays in the settings.
@@ -547,92 +500,115 @@
     if (!gate || gate.ok) return '';
     var sv = gate.engine === 'simplevoice';
     var tag = sv ? 'Relay (SV)' : 'Relay (VS)';
-    if (gate.reason === 'other') return 'Wrong program at this address. Check Settings, section 2.';
-    if (gate.reason === 'old') return tag + ' is too old or is another program. Update it.';
+    if (gate.reason === 'nosecret') return 'Not paired yet. Open Settings, "Pairing with Speechrelay".';
+    if (gate.reason === 'badsecret') return 'The pairing secret is wrong. Open Settings and paste it again.';
+    if (gate.reason === 'other') return 'The relay is the other program. Open Settings, "Pairing with Speechrelay".';
+    if (gate.reason === 'old') return tag + ' is too old. Update it.';
     return tag + ' is not running. ' + (sv ? 'Start SimpleVoice OBS.' : 'Start the relay.');
   }
 
   function relayGateMessage(gate) {
     if (!gate || gate.ok) return '';
     var where = gate.url ? ' at ' + gate.url : '';
-    if (gate.reason === 'other') {
-      return 'The program' + where + ' is the VoiceStudio relay, but "SimpleVoice OBS" is selected in the settings (section 2). Choose VoiceStudio there, or enter the address of SimpleVoice OBS. Nothing is spoken until this fits.';
+    var sv = gate.engine === 'simplevoice';
+    if (gate.reason === 'nosecret') {
+      return 'This extension is not paired with the Speechrelay yet. Open the relay\'s page (the relay shows the pairing secret and a pairing code), paste one of them in the settings under "Pairing with Speechrelay" and press Connect. Nothing is spoken until then.';
     }
-    if (gate.engine === 'simplevoice') {
-      if (gate.reason === 'old') {
-        return 'The program on the relay address is too old or is not SimpleVoice OBS. This extension needs SimpleVoice OBS 1.0.0 or newer and will not speak anything until you update it.';
-      }
-      return 'SimpleVoice OBS is not running or not reachable' + where + ' (' + (gate.error || 'no answer') + '). Start SimpleVoice OBS; the extension will not speak anything until it is running. Using VoiceStudio with the standalone relay instead? Choose VoiceStudio in the settings (section 2). The program on another computer? Paste its pairing code in the Pairing section, or set its address as Relay address.';
+    if (gate.reason === 'badsecret') {
+      return 'The relay' + where + ' did not accept the pairing secret. The secret may have been reset on the relay. Copy the current secret or pairing code from the relay and paste it in the settings under "Pairing with Speechrelay". Nothing is spoken until then.';
+    }
+    if (gate.reason === 'other') {
+      return 'The relay' + where + ' serves ' + ENGINE_NAMES[gate.kind] + ', not ' + ENGINE_NAMES[gate.engine] + '. The settings follow the relay: open them to switch. Nothing is spoken until they do.';
     }
     if (gate.reason === 'old') {
-      return 'Your relay' + (gate.version ? ' (version ' + gate.version + ')' : '') + ' is too old. This extension needs relay ' + RELAY_MIN_VERSION + ' or newer and will not speak anything until you update it.';
+      return 'Your ' + (sv ? 'SimpleVoice OBS' : 'relay') + (gate.version ? ' (version ' + gate.version + ')' : '') + ' is too old. This extension needs ' + (sv ? 'SimpleVoice OBS ' : 'relay ') + RELAY_MIN_VERSIONS[sv ? 'simplevoice' : 'voicestudio'] + ' or newer and will not speak anything until you update it.';
     }
-    return 'The relay is not running or not reachable' + where + ' (' + (gate.error || 'no answer') + '). Using SimpleVoice OBS instead? Choose it in the settings (section 2). The relay on another computer? Set its address as Relay address. This extension needs relay ' + RELAY_MIN_VERSION + ' or newer running and will not speak anything until it is.';
+    var prog = sv ? 'SimpleVoice OBS' : 'The relay';
+    var tail = ' The extension does not speak anything until it answers.';
+    if (gate.error === 'no answer') {
+      // The address exists but nothing answered in time: a wrong address, another network, or a firewall.
+      return prog + ' did not answer' + where + '. Check that the address in the settings is the one the relay listens on (the relay\'s "Listening address" page). If it runs on another computer, paste its pairing code in the settings under "Pairing with Speechrelay" and check the firewall there.' + tail;
+    }
+    return prog + ' is not running' + where + ' (' + (gate.error || 'no connection') + '). ' +
+      (sv ? 'Start SimpleVoice OBS.' : 'Start the relay.') + ' On another computer? Paste its pairing code in the settings under "Pairing with Speechrelay".' + tail;
   }
 
-  // ---- finding out which program is running ---------------------------------------------------
-  // SimpleVoice OBS answers GET /v1/models on the relay address (the standalone relay does not).
-  // VoiceStudio answers it on its own address. `fetchFn` is fetch (or a fake in the tests).
-  // Resolves to { ok, why }: why says what happened, so "not found" can be explained.
-  var PROBE_TIMEOUT_MS = 20000;
+  // ---- signed calls (protocol 4) ----------------------------------------------------------
+  // Every call to the relay (except /info) is signed with the pairing secret; the secret itself never travels.
+  // Header: "Authorization: SV4 t=<unix ms> n=<random hex> s=<HMAC-SHA256 hex>". The HMAC key is the secret (UTF-8);
+  // the signed text is the lines SV4, METHOD, path+query, t, n and the SHA-256 of the body, joined by "\n".
+  // The relay accepts a time within a minute of its own clock; if ours is off it says so and tells its time.
+  var clockOffset = 0; // relay time minus our time, learned from a refused call
 
-  // SimpleVoice OBS: GET /v1/models on the relay address answers with a model list (quick, the Go relay).
-  // VoiceStudio: GET /health on its own address. Not /v1/models: VoiceStudio builds that list by checking
-  // every installed engine (seconds, in a shared worker pool, and it keeps working after the browser gives up),
-  // so asking for it again and again made it slower and slower. /health answers from the event loop at once.
-  var PROBES = {
-    simplevoice: { path: '/v1/models', name: 'a model list' },
-    voicestudio: { path: '/health', name: 'a VoiceStudio health answer' }
-  };
-
-  function probeOk(kind, d) {
-    if (kind === 'voicestudio') return !!(d && typeof d === 'object' && d.status === 'ok' && d.version !== undefined);
-    return Array.isArray(d) || !!(d && typeof d === 'object' && (Array.isArray(d.data) || Array.isArray(d.models)));
+  function toHex(buf) {
+    var a = new Uint8Array(buf), out = '';
+    for (var i = 0; i < a.length; i++) out += (a[i] < 16 ? '0' : '') + a[i].toString(16);
+    return out;
+  }
+  function utf8(text) { return new TextEncoder().encode(text); }
+  function cryptoApi() {
+    var c = root.crypto || (typeof globalThis !== 'undefined' ? globalThis.crypto : null);
+    if (!c || !c.subtle) throw new Error('This browser cannot sign calls (no WebCrypto).');
+    return c;
+  }
+  function requestPath(url) {
+    var u = new URL(url);
+    return u.pathname + u.search;
+  }
+  // bodyBytes: Uint8Array or null. Resolves to the header value.
+  async function signedHeader(secret, method, url, bodyBytes, now, nonce) {
+    var c = cryptoApi();
+    var t = String(now);
+    var n = nonce || toHex(c.getRandomValues(new Uint8Array(16)));
+    var bodyHash = toHex(await c.subtle.digest('SHA-256', bodyBytes || new Uint8Array(0)));
+    var text = ['SV4', String(method).toUpperCase(), requestPath(url), t, n, bodyHash].join('\n');
+    var key = await c.subtle.importKey('raw', utf8(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    var sig = toHex(await c.subtle.sign('HMAC', key, utf8(text)));
+    return 'SV4 t=' + t + ' n=' + n + ' s=' + sig;
+  }
+  // The body as bytes (and the content type a FormData needs), so that exactly the signed bytes are sent.
+  async function bodyToBytes(body) {
+    if (body === undefined || body === null) return { bytes: null, body: undefined, type: '' };
+    if (typeof body === 'string') return { bytes: utf8(body), body: body, type: '' };
+    if (typeof FormData !== 'undefined' && body instanceof FormData) {
+      var resp = new Response(body);
+      var buf = new Uint8Array(await resp.arrayBuffer());
+      return { bytes: buf, body: buf, type: resp.headers.get('content-type') || '' };
+    }
+    if (body instanceof Uint8Array) return { bytes: body, body: body, type: '' };
+    if (body instanceof ArrayBuffer) { var u = new Uint8Array(body); return { bytes: u, body: u, type: '' }; }
+    throw new Error('This body cannot be signed.');
+  }
+  // fetch() with a signed Authorization header. Without a secret it sends the call as it is (the relay refuses it).
+  // If the relay says our clock is off it tells its own time: we adjust and try once more.
+  async function relayFetch(secret, url, opts, fetchFn) {
+    opts = Object.assign({}, opts || {});
+    var doFetch = fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!secret) return doFetch(url, opts);
+    var method = opts.method || 'GET';
+    var b = await bodyToBytes(opts.body);
+    var headers = Object.assign({}, opts.headers || {});
+    if (b.type && !headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = b.type;
+    opts.body = b.body;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      headers.Authorization = await signedHeader(secret, method, url, b.bytes, Date.now() + clockOffset);
+      var res = await doFetch(url, Object.assign({}, opts, { headers: headers }));
+      if (res.status !== 401 || attempt === 1 || typeof res.clone !== 'function') return res;
+      var info = null;
+      try { info = await res.clone().json(); } catch (e) { info = null; }
+      if (!info || info.clock !== true || typeof info.time !== 'number') return res;
+      clockOffset = info.time - Date.now();
+    }
   }
 
-  function probe(fetchFn, url, timeoutMs, kind) {
-    kind = kind === 'voicestudio' ? 'voicestudio' : 'simplevoice';
-    var ms = timeoutMs || PROBE_TIMEOUT_MS;
-    var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, ms) : null;
-    var notIt = 'answered, but not with ' + PROBES[kind].name;
-    return Promise.resolve().then(function () {
-      return fetchFn(trimUrl(url) + PROBES[kind].path, ctrl ? { signal: ctrl.signal } : {}); // plain request, same as the Load buttons
-    }).then(function (r) {
-      if (!r || !r.ok) {
-        if (kind === 'voicestudio' && r && r.status === 503) return { ok: false, why: 'is running but still starting up (try again in a moment)' };
-        return { ok: false, why: 'answered with HTTP ' + (r && r.status ? r.status : 'error') + ' (not this program)' };
-      }
-      return r.json().then(function (d) {
-        return probeOk(kind, d) ? { ok: true, why: 'ok' } : { ok: false, why: notIt };
-      }, function () { return { ok: false, why: notIt }; });
-    }, function (e) {
-      return { ok: false, why: e && e.name === 'AbortError' ? 'no answer within ' + Math.round(ms / 1000) + ' seconds' : 'nothing is listening there (connection refused)' };
-    }).then(function (res) {
-      if (timer) clearTimeout(timer);
-      return res;
-    });
-  }
-
-  // Both are asked on the relay address: SimpleVoice OBS is the relay itself (/v1/models); with VoiceStudio the
-  // relay passes the call through (/vs/health). A relay older than 0.1.1 has no /vs and answers 404.
-  function probeEngines(fetchFn, cfg, timeoutMs) {
-    return Promise.all([
-      probe(fetchFn, cfg.relayUrl, timeoutMs, 'simplevoice'),
-      probe(fetchFn, trimUrl(cfg.relayUrl) + '/vs', timeoutMs, 'voicestudio')
-    ]).then(function (r) {
-      return { simplevoice: r[0].ok, voicestudio: r[1].ok, why: { simplevoice: r[0].why, voicestudio: r[1].why } };
-    });
-  }
-
-  // What to do with the result of probeEngines. `current` is the engine chosen now.
-  // Never changes a choice when both (or none) answered: the user decides then.
-  function chooseEngine(found, current) {
-    var cur = ENGINES.indexOf(current) !== -1 ? current : DEFAULTS.engine;
-    if (found.simplevoice && found.voicestudio) return { engine: cur, change: false, note: 'both' };
-    if (found.simplevoice) return { engine: 'simplevoice', change: cur !== 'simplevoice', note: 'simplevoice' };
-    if (found.voicestudio) return { engine: 'voicestudio', change: cur !== 'voicestudio', note: 'voicestudio' };
-    return { engine: cur, change: false, note: 'none' };
+  // Which of the three states the pairing is in, from what /info and one checked call (/status with the secret) said.
+  // 'ready' | 'nosecret' | 'badsecret' | 'down' | 'old' | 'other'
+  function pairingState(gate, hasSecret, statusCode) {
+    if (!gate) return 'down';
+    if (gate.reason === 'down' || gate.reason === 'old' || gate.reason === 'other') return gate.reason;
+    if (!hasSecret) return 'nosecret';
+    if (statusCode === 401) return 'badsecret';
+    return statusCode === 200 ? 'ready' : 'down';
   }
 
   // ---- Rumble Live Stream API ---------------------------------------------------------------------
@@ -734,6 +710,7 @@
       var t = String(b).toLowerCase(), r = 0;
       if (t.indexOf('admin') !== -1) r = 6;
       else if (t.indexOf('moderator') !== -1) r = 5;
+      else if (t.indexOf('locals') !== -1) r = 1; // a Locals supporter counts as a Sub (checked before the supporter words below)
       else if (t.indexOf('whale') !== -1 && t.indexOf('blue') !== -1 || t.indexOf('supporter++') !== -1) r = 4;
       else if (t.indexOf('whale') !== -1 && t.indexOf('yellow') !== -1 || t.indexOf('supporter+') !== -1) r = 3;
       else if (t.indexOf('whale') !== -1 || t.indexOf('supporter') !== -1) r = 2;
@@ -991,6 +968,7 @@
         list.push({
           base: [ls.id, m.username, m.created_on, text].join('|'),
           user: String(m.username || ''), text: text, badges: Array.isArray(m.badges) ? m.badges.map(String) : [],
+          createdMs: isFinite(at) ? at : 0,
           age: isFinite(at) ? nowSec - Math.floor(at / 1000) : 0
         });
       }
@@ -1007,7 +985,70 @@
     state.primed = true;
     return out;
   }
+  // ---- Debug timing (test build): turns the saved steps into text to copy ----
+  var DBG_LABELS = {
+    ra: 'Rumble API first listed the message', cs: 'chat page saw the message', cw: 'chat page timer fired (after its wait)',
+    ba: 'background script got the message', bh: 'handling started (after any message before it)', bc: 'settings read',
+    bl: 'level check done', bq: 'spam limit done', bm: 'permission for the command done', bn: 'emote list done',
+    br: 'relay check done', bs: 'sent to the relay', rs: 'relay received it', rb: 'relay passed it to OBS',
+    bd: 'relay answered the extension', oe: 'OBS page got it', oq: 'OBS page started it (waiting over)',
+    oa: 'OBS page asked for the audio', sr: 'relay got the audio request', sp: 'relay: voice engine finished the speech', sd: 'relay had the audio ready (after joining/resampling)',
+    oh: 'OBS page got the answer', od: 'audio downloaded', op: 'play() called', os: 'SOUND STARTED', oz: 'sound ended (its own length)',
+    be: 'extension finished the message'
+  };
+  var DBG_ORDER = Object.keys(DBG_LABELS);
+  var DBG_SKIP = { sw: 1, rc: 1, rn: 1, hv: 1 };
+  function dbgClock(ms) {
+    var d = new Date(ms);
+    function p(n, w) { n = String(n); while (n.length < w) n = '0' + n; return n; }
+    return p(d.getHours(), 2) + ':' + p(d.getMinutes(), 2) + ':' + p(d.getSeconds(), 2) + '.' + p(d.getMilliseconds(), 3);
+  }
+  // Puts the extension's own record and the one that came back through the relay and OBS together.
+  // offset: how many ms the relay's clock is ahead of this computer's (its own times are corrected by it).
+  var DBG_RELAY_KEYS = ['rs', 'rb', 'sr', 'sp', 'sd'];
+  function debugMerge(local, remote, offset) {
+    var byN = {}, off = typeof offset === 'number' && isFinite(offset) ? Math.round(offset) : 0;
+    (Array.isArray(remote) ? remote : []).forEach(function (r) {
+      if (!r || typeof r.n !== 'number') return;
+      var t = Object.assign({}, r.t || {});
+      DBG_RELAY_KEYS.forEach(function (k) { if (typeof t[k] === 'number' && t[k] > 0) t[k] -= off; });
+      byN[r.n] = t;
+    });
+    return (Array.isArray(local) ? local : []).map(function (r) {
+      return { n: r.n, src: r.src, text: r.text, why: r.why, t: Object.assign({}, r.t || {}, byN[r.n] || {}), viaOBS: !!byN[r.n] };
+    });
+  }
+  function formatDebugLog(head, records) {
+    var out = [];
+    Object.keys(head).forEach(function (k) { out.push(k + ': ' + head[k]); });
+    out.push('Times are milliseconds on one clock (this computer). "+N" = since the first step, "(+N)" = since the step before.');
+    out.push('');
+    records.forEach(function (r, i) {
+      var keys = Object.keys(r.t).filter(function (k) { return !DBG_SKIP[k] && typeof r.t[k] === 'number' && r.t[k] > 0; })
+        .sort(function (a, b) { return r.t[a] - r.t[b] || DBG_ORDER.indexOf(a) - DBG_ORDER.indexOf(b); });
+      var first = keys.length ? r.t[keys[0]] : 0;
+      out.push('#' + (i + 1) + '  ' + (first ? dbgClock(first) : '--') + '  ' + r.src + '  "' + r.text + '"  [' + r.why + ']');
+      if (r.t.os && first) out.push('   chat to sound started: ' + (r.t.os - first) + ' ms');
+      else if (r.why === 'sent') out.push('   no sound time from OBS (OBS page not connected, old, or still waiting)');
+      var big = { ms: -1, key: '' };
+      keys.forEach(function (k, j) {
+        var d = j ? r.t[k] - r.t[keys[j - 1]] : 0;
+        if (j && d > big.ms && k !== 'oz' && k !== 'be') big = { ms: d, key: k }; // the sound's own length and the extension's tail are no wait
+        out.push('   +' + (r.t[k] - first) + (j ? ' (+' + d + ')' : '') + '  ' + (DBG_LABELS[k] || k));
+      });
+      if (big.ms >= 0 && keys.length > 1) out.push('   longest wait: ' + big.ms + ' ms before "' + (DBG_LABELS[big.key] || big.key) + '"');
+      if (r.t.hv === 1) out.push('   the chat tab was in the background (the browser slows its timers)');
+      if (r.t.er) out.push('   OBS reported an error for this message');
+      if (r.t.sw && r.t.bh) out.push('   background script ran ' + (r.t.bh - r.t.sw) + ' ms before handling this' + (r.t.bh - r.t.sw < 2000 ? ' (just started)' : ''));
+      if (r.t.rc && r.t.ra) out.push('   Rumble API: message created ' + (r.t.ra - r.t.rc) + ' ms before the answer arrived (Rumble clock, 1 s steps)');
+      out.push('');
+    });
+    return out.join('\n');
+  }
+
   var api = {
+    debugMerge: debugMerge,
+    formatDebugLog: formatDebugLog,
     emoteTokens: emoteTokens,
     unknownEmotes: unknownEmotes,
     dropEmotes: dropEmotes,
@@ -1044,12 +1085,13 @@
     engineName: engineName,
     speechBase: speechBase,
     relayPage: relayPage,
-    probe: probe,
-    probeEngines: probeEngines,
-    chooseEngine: chooseEngine,
     SIMPLEVOICE_RELEASES_PAGE: SIMPLEVOICE_RELEASES_PAGE,
-    RELAY_MIN_VERSION: RELAY_MIN_VERSION,
     RELAY_MIN_PROTOCOL: RELAY_MIN_PROTOCOL,
+    RELAY_MIN_VERSIONS: RELAY_MIN_VERSIONS,
+    signedHeader: signedHeader,
+    relayFetch: relayFetch,
+    resetClock: function () { clockOffset = 0; },
+    pairingState: pairingState,
     splitList: splitList,
     isIgnoredName: isIgnoredName,
     allLine: allLine,
@@ -1071,18 +1113,13 @@
     parseVersion: parseVersion,
     newerThan: newerThan,
     DEFAULTS: DEFAULTS,
-    SPEED_MIN: SPEED_MIN,
-    SPEED_MAX: SPEED_MAX,
     MAX_COMMAND_CHARS: MAX_COMMAND_CHARS,
     trimUrl: trimUrl,
     normalizeCommand: normalizeCommand,
-    parseSpeed: parseSpeed,
-    speedChoices: speedChoices,
     commandProblem: commandProblem,
     cleanText: cleanText,
     parse: parse,
     randomId: randomId,
-    speechEndpoint: speechEndpoint,
     speechBody: speechBody,
     buildPayload: buildPayload,
     overlayUrl: overlayUrl,

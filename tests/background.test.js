@@ -15,6 +15,8 @@ function make(cfgPatch, opts) {
       mappings: [{ command: 'sub', voice: 'anna', access: 'subs' }, { command: 'all', voice: 'bob' }], rumbleKey: 'abcdefghij12345' }, cfgPatch || {}) },
     session: {}
   };
+  if (opts.dbgOn) store.local.dbgOn = true;
+  if (!opts.noSecret) store.local.sbPairSecret = opts.secret || 'secretsecretsecretsecret12';
   store.local.sbLimits = opts.limits || { clip: 0, gap: 0 };   // the other tests send clips quickly; the limits have their own test
   const area = (n) => ({
     get: async (k) => { const o = {}; (Array.isArray(k) ? k : [k]).forEach((x) => { if (store[n][x] !== undefined) o[x] = store[n][x]; }); return o; },
@@ -22,6 +24,8 @@ function make(cfgPatch, opts) {
   });
   let listener;
   const posts = [];
+  const calls = [];   // [{ url, auth }] every call to the relay
+  let relaySecret = 'secretsecretsecretsecret12';
   let rumbleCalls = 0;
   const chrome = {
     storage: { local: area('local'), session: area('session'), onChanged: { addListener() {} } },
@@ -30,8 +34,23 @@ function make(cfgPatch, opts) {
     permissions: { contains: async () => true }
   };
   const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+  // What the relay does: recompute the signature over the call it got.
+  const nodeCrypto = require('crypto');
+  function signedWith(auth, o, url, secret) {
+    const m = /^SV4 t=(\d+) n=([0-9a-f]{16,64}) s=([0-9a-f]{64})$/.exec(auth || '');
+    if (!m) return false;
+    const u = new URL(url);
+    const body = o.body === undefined ? '' : o.body;
+    const text = ['SV4', (o.method || 'GET').toUpperCase(), u.pathname + u.search, m[1], m[2], nodeCrypto.createHash('sha256').update(body).digest('hex')].join('\n');
+    return nodeCrypto.createHmac('sha256', secret).update(text).digest('hex') === m[3];
+  }
   async function fetch(url, o) {
-    if (url.endsWith('/info')) return ok({ name: 'SimpleVoice OBS', version: '1.0.4', protocol: 99 });
+    const auth = o && o.headers && o.headers.Authorization;
+    if (url.startsWith('http://127.0.0.1:8787')) calls.push({ url, auth });
+    const isSv = (store.local.config.engine || 'voicestudio') === 'simplevoice';
+    if (url.endsWith('/info')) return ok(Object.assign({ name: isSv ? 'SimpleVoice OBS Relay' : 'VoiceStudio OBS Connector Relay', kind: isSv ? 'simplevoice' : 'voicestudio', version: isSv ? '1.1.0' : '0.1.5', protocol: 4 }, opts.info || {}));
+    if (url.startsWith('http://127.0.0.1:8787') && !url.endsWith('/info') && !signedWith(auth, o, url, relaySecret)) return { ok: false, status: 401, json: async () => ({ ok: false }) };
+    if (url.includes('/status')) return ok({ ok: true, listeners: 1 });
     if (url.endsWith('/v1/soundbites')) { if (opts.clipsDown) throw new Error('down'); return ok({ soundbites: opts.clips || [] }); }
     if (url.includes('rumble.com/-livestream-api')) {
       rumbleCalls++;
@@ -42,14 +61,14 @@ function make(cfgPatch, opts) {
     if (url.includes('/send')) { posts.push(JSON.parse(o.body)); return ok({ ok: true, listeners: 1 }); }
     return { ok: false, status: 404, json: async () => ({}) };
   }
-  const ctx = vm.createContext({ chrome, fetch, self: {}, console, setTimeout, clearTimeout, AbortController, Promise, Date, Map, Array, Object, JSON, String, Number, Math, URL });
+  const ctx = vm.createContext({ chrome, fetch, self: {}, crypto: require('crypto').webcrypto, TextEncoder, Uint8Array, ArrayBuffer, Response, FormData, Blob, console, setTimeout, clearTimeout, AbortController, Promise, Date, Map, Array, Object, JSON, String, Number, Math, URL });
   vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'shared.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'background.js'), 'utf8'), ctx);
   let n = 0;
   const chat = (platform, user, text, badges) => new Promise((r) => listener({ type: 'chat', platform, user, text, badges, id: String(++n) }, { id: 'x' }, r));
   const lastError = () => (store.session.stats && store.session.stats.lastError) || '';
   const status = async (platform) => { listener({ type: 'chatstatus', platform, listening: true, seen: 0, last: '' }, { id: 'x', tab: { id: 1 }, frameId: 0 }, () => {}); };
-  return { listener: (m, s, r) => listener(m, s, r), chat, status, posts, lastError, rumbleCalls: () => rumbleCalls, store };
+  return { listener: (m, s, r) => listener(m, s, r), chat, status, posts, calls, setRelaySecret: (v) => { relaySecret = v; }, lastError, rumbleCalls: () => rumbleCalls, store };
 }
 
 test('subscribers-only voice: subscriber and admin are read, others are refused with a reason', async () => {
@@ -98,7 +117,7 @@ test('soundbites: a message of only known emotes is sent, anything else stays as
 });
 
 test('soundbites: with the VoiceStudio relay there is no clip list and nothing changes', async () => {
-  const h = make({ engine: 'voicestudio', voiceStudioUrl: 'http://127.0.0.1:3900' }, { clips: [{ name: 'choppa' }] });
+  const h = make({ engine: 'voicestudio' }, { clips: [{ name: 'choppa' }] });
   await h.chat('rumble', 'b', ':choppa:');
   assert.strictEqual(h.posts.length, 0);
 });
@@ -148,29 +167,44 @@ test('a soundbite for subscribers only: subscribers and admin play it, others lo
   assert.match(h.lastError(), /Rumble only/);
 });
 
-test('the Rumble API delivers the chat: new messages are read once, old ones never, admin badge is allowed', async () => {
+test('Rumble: the page reader triggers clips and commands; the API only keeps the subscriber list fresh', async () => {
   let t = 1795782389;
   const msgs = [{ username: 'Old', badges: [], text: ':BobRoss:', created_on: new Date((t - 5) * 1000).toISOString() }];
-  const data = () => ({ now: t, username: 'TheChannel', subscribers: { num_subscribers: 0, recent_subscribers: [] },
+  const data = () => ({ now: t, username: 'TheChannel', subscribers: { num_subscribers: 1, recent_subscribers: [{ username: 'ApiSub' }] },
     livestreams: [{ id: 's1', chat: { recent_messages: msgs.slice().reverse() } }] });
   const h = make({}, { clips: clipsNein, rumbleFn: data });
-  h.store.local.sbSubsOnly = ['nein'];
   await h.status('rumble');
   await sleep(300);
-  assert.strictEqual(h.posts.length, 0, 'the messages that were already there are not read');
   t += 1;
   msgs.push({ username: 'Plain', badges: [], text: 'good evening :BobRoss:', created_on: new Date(t * 1000).toISOString() });
   msgs.push({ username: 'Boss', badges: ['verified', 'admin'], text: ':nein:', created_on: new Date(t * 1000).toISOString() });
-  await sleep(1300);
-  assert.strictEqual(h.posts.length, 2, JSON.stringify(h.posts));
-  await sleep(1100);
-  assert.strictEqual(h.posts.length, 2, 'not read twice');
-  // while the API works, the page reader's copy of a Rumble message is skipped
-  await h.chat('rumble', 'Plain', ':BobRoss:');
-  assert.strictEqual(h.posts.length, 2);
-  assert.match(JSON.stringify(h.store.session.rumbleApi || {}), /reading the chat/);
+  await sleep(1700);
+  assert.strictEqual(h.posts.length, 0, 'a message that only the API lists triggers nothing: ' + JSON.stringify(h.posts));
+  assert.match(JSON.stringify(h.store.session.rumbleApi || {}), /subscriber list/);
+  // the page reader's copy of a Rumble message is used (it used to be skipped while the API worked)
+  const r = await h.chat('rumble', 'Plain', ':BobRoss:');
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.skipped, undefined, 'not skipped');
+  assert.strictEqual(h.posts.length, 1);
+  assert.match(h.posts[0].text, /:BobRoss:/);
+  // the subscriber list from the API is what the level check uses (30 s cache): no badge on the page, still a Sub
+  const calls = h.rumbleCalls();
+  await h.chat('rumble', 'ApiSub', '!sub hello', []);
+  assert.strictEqual(h.posts.length, 2, 'the subscriber from the API list may use a Subs voice');
+  assert.strictEqual(h.rumbleCalls() - calls <= 2, true, 'the cache from the poll was used (no extra ask per command)');
   h.store.local.config.enabled = false; // ends the polling loop
   await sleep(900);
+});
+
+test('Rumble: the same user and text twice within 3 seconds is read once', async () => {
+  const h = make({}, { clips: clipsNein });
+  await h.chat('rumble', 'Plain', '!all same line');
+  await h.chat('rumble', 'Plain', '!all same line');
+  assert.strictEqual(h.posts.length, 1);
+  await h.chat('rumble', 'Plain', '!all another line');
+  assert.strictEqual(h.posts.length, 2);
+  await h.chat('rumble', 'Other', '!all same line');
+  assert.strictEqual(h.posts.length, 3, 'another user is not a duplicate');
 });
 
 // ---- permission levels --------------------------------------------------------------------------
@@ -237,4 +271,122 @@ test('soundbite spam limits: the same clip waits for everybody, a different clip
   await h.chat('rumble', 'c', ':choppa:');        // another chatter, same clip, right away
   await h.chat('rumble', 'd', ':wow:');           // different clip, right away
   assert.strictEqual(h.posts.length, before + 1);
+});
+
+test('debug timing: off keeps nothing and sends no "dbg"; on logs each emote with steps and sends "dbg" to the relay', async () => {
+  const clips = [{ name: 'choppa' }];
+  let h = make({}, { clips });
+  await h.chat('rumble', 'Random', ':choppa:');
+  assert.strictEqual(h.posts.length, 1);
+  assert.strictEqual(h.posts[0].dbg, undefined, 'off: nothing added');
+  assert.strictEqual(h.store.local.dbgLog, undefined, 'off: nothing kept');
+
+  h = make({}, { clips, dbgOn: true });
+  await h.chat('rumble', 'Random', 'hello without emote'); // not an emote or a command: not logged
+  await h.chat('rumble', 'Random', ':choppa:');
+  await h.chat('rumble', 'Random', ':choppa:'); // same text again: the duplicate check or limit may drop it; either way it is logged
+  const log = h.store.local.dbgLog;
+  assert.ok(log.length >= 2 && log.length <= 3, 'logged: ' + log.length);
+  const first = log.find((r) => r.why === 'sent');
+  assert.ok(first, 'one message was sent');
+  ['sw', 'ba', 'bh', 'bc', 'bl', 'bq', 'bn', 'br', 'bs', 'bd', 'be'].forEach((k) => assert.ok(first.t[k] > 0, 'step ' + k));
+  assert.ok(first.t.bh >= first.t.ba && first.t.bs >= first.t.bh && first.t.be >= first.t.bd);
+  const sent = h.posts.find((p) => p.dbg);
+  assert.strictEqual(sent.dbg.n, first.n, 'the relay gets the same number');
+  assert.ok(sent.dbg.t.bs > 0 && sent.dbg.t.be === undefined);
+  assert.ok(!JSON.stringify(log).includes('Random'), 'no chatter names in the log');
+  assert.ok(log.every((r) => r.text.length <= 60));
+});
+
+test('debug timing: a dropped message says why', async () => {
+  const h = make({ cooldownSec: 30 }, { clips: [{ name: 'choppa' }], dbgOn: true });
+  await h.chat('twitch', 'A', '!all one');
+  await h.chat('twitch', 'A', '!all two');
+  const log = h.store.local.dbgLog;
+  assert.strictEqual(log.length, 2);
+  assert.strictEqual(log[0].why, 'sent');
+  assert.match(log[1].why, /cooldown/);
+});
+
+// ---- 0.3.5: the pairing secret ---------------------------------------------------------------------------
+test('pairing: every call to the relay except /info carries the secret, and /info does not need it', async () => {
+  const h = make({}, { clips: clipsNein });
+  await h.chat('rumble', 'a', '!all first');
+  await h.chat('rumble', 'b', ':nein:');
+  assert.ok(h.posts.length >= 1);
+  const asked = h.calls.filter((c) => !/\/info$/.test(c.url));
+  assert.ok(asked.length >= 3, 'status, soundbites and send were called: ' + JSON.stringify(h.calls));
+  asked.forEach((c) => assert.match(c.auth, /^SV4 t=\d+ n=[0-9a-f]{32} s=[0-9a-f]{64}$/, c.url));
+  h.calls.filter((c) => /\/info$/.test(c.url)).forEach((c) => assert.strictEqual(c.auth, undefined, '/info is open: no secret goes along'));
+});
+
+test('pairing: without a secret nothing is sent and the popup is told why', async () => {
+  const h = make({}, { noSecret: true, clips: clipsNein });
+  await h.chat('rumble', 'a', '!all hello');
+  assert.strictEqual(h.posts.length, 0);
+  const g = await new Promise((r) => h.listener({ type: 'relaycheck', force: true }, { id: 'x' }, r));
+  assert.strictEqual(g.gate.ok, false);
+  assert.strictEqual(g.gate.reason, 'nosecret');
+  assert.match(h.calls.map((c) => c.url).join(' '), /\/info/);
+  assert.ok(!h.calls.some((c) => /\/send|\/v1\/soundbites/.test(c.url)), 'no secret, no call that needs one');
+});
+
+test('pairing: a secret the relay does not know blocks speech (reason badsecret)', async () => {
+  const h = make({}, { secret: 'a-wrong-secret-a-wrong-secret' });
+  await h.chat('rumble', 'a', '!all hello');
+  assert.strictEqual(h.posts.length, 0);
+  const g = await new Promise((r) => h.listener({ type: 'relaycheck', force: true }, { id: 'x' }, r));
+  assert.strictEqual(g.gate.reason, 'badsecret');
+  assert.match(g.gate.url, /127\.0\.0\.1:8787/);
+});
+
+test('pairing: the relay decides the program: the other one blocks speech, an old protocol or version too', async () => {
+  let h = make({ engine: 'voicestudio' }, { info: { kind: 'simplevoice', name: 'SimpleVoice OBS Relay', version: '1.1.0' } });
+  await h.chat('rumble', 'a', '!all hello');
+  assert.strictEqual(h.posts.length, 0);
+  let g = await new Promise((r) => h.listener({ type: 'relaycheck', force: true }, { id: 'x' }, r));
+  assert.strictEqual(g.gate.reason, 'other');
+  assert.strictEqual(g.gate.kind, 'simplevoice');
+  h = make({}, { info: { protocol: 2 } });
+  await h.chat('rumble', 'a', '!all hello');
+  assert.strictEqual(h.posts.length, 0);
+  h = make({}, { info: { version: '1.0.13' } });
+  await h.chat('rumble', 'a', '!all hello');
+  assert.strictEqual(h.posts.length, 0, 'SimpleVoice OBS below 1.1.0');
+  h = make({ engine: 'voicestudio' }, { info: { version: '0.1.4' } });
+  await h.chat('rumble', 'a', '!all hello');
+  assert.strictEqual(h.posts.length, 0, 'relay below 0.1.5');
+  h = make({ engine: 'voicestudio' });
+  await h.chat('rumble', 'a', '!all hello');
+  assert.strictEqual(h.posts.length, 1, 'relay 0.1.5, protocol 4, right program, right secret');
+});
+
+test('payload: no speed, no format, no endpoint go to the relay', async () => {
+  const h = make({ engine: 'voicestudio', mappings: [{ command: 'all', voice: 'bob', speed: '1.2', model: 'tts-1' }] });
+  await h.chat('rumble', 'a', '!all hello');
+  assert.strictEqual(h.posts.length, 1);
+  const p = h.posts[0];
+  ['speed', 'format', 'endpoint'].forEach((k) => assert.ok(!(k in p), k + ' is gone: ' + JSON.stringify(p)));
+  assert.strictEqual(p.model, 'tts-1', 'a model set for one command is kept');
+  assert.strictEqual(p.voice, 'bob');
+});
+
+test('a Locals supporter counts as a Sub in the level check', async () => {
+  const h = make({ rumbleKey: '', mappings: [{ command: 'sub', voice: 'anna', access: 'subs' }] });
+  await h.chat('rumble', 'Loc', '!sub hi', ['locals_supporter']);
+  assert.strictEqual(h.posts.length, 1);
+});
+
+test('pairing: when the relay\'s secret changes, the first refused message makes the next one check again, and nothing more is sent', async () => {
+  const h = make({});
+  await h.chat('rumble', 'a', '!all one');
+  assert.strictEqual(h.posts.length, 1);
+  h.setRelaySecret('a-new-secret-a-new-secret-1');   // reset on the relay
+  const sends = () => h.calls.filter((c) => /\/send/.test(c.url)).length;
+  await h.chat('rumble', 'a', '!all two');           // the cached check still says ready: the relay refuses (401)
+  assert.match(h.lastError(), /401/);
+  const after = sends();
+  await h.chat('rumble', 'b', '!all three');         // checked again: the secret is wrong, so nothing is sent
+  assert.strictEqual(sends(), after, 'no further send with a secret the relay does not know');
+  assert.strictEqual(h.posts.length, 1, 'only the first message was delivered');
 });

@@ -2,6 +2,33 @@
 
 Short overview of what changed. Versions before 0.0.5 were private test versions.
 
+## 0.3.5
+Needs the VoiceStudio OBS Connector Relay 0.1.5 or newer, or SimpleVoice OBS 1.1.0 or newer (relay protocol 3).
+
+- **Mandatory pairing.** New top section "Pairing with Speechrelay": relay address, secret or pairing code, Connect, Forget secret, program select with Detect. Everything below stays locked and nothing is spoken until the relay accepts the secret. The relay owns the secret; the extension can never pull or reset it. The secret is stored apart from the settings, never exported, and sent only to the relay address. The OBS URL holds only the ID.
+- **Settings renumbered:** 1 OBS browser source, 2 Commands and voices, 3 Soundbites, 4 Read all chat, 5 Behavior, 6 Updates, 7 Backup. The Loader block and Debug timing are unnumbered.
+- **Removed:** speed, the format selector, the address and VoiceStudio info boxes. Old settings and backups that contain them still import; those values are ignored. The default model dropdown with Load (VoiceStudio) and the per-command model override stay.
+- **With VoiceStudio:** Soundbites are folded and locked, the Loader and Add a voice are hidden.
+- **Detection:** one read of the relay's `/info`; the program the relay names wins over the select.
+- **Rumble:** the page reader now triggers soundbites and commands; the Rumble API only refreshes subscriber and owner data. The same `user|text` within 3 seconds is handled once. An unknown emote picture makes the reader relearn the emotes. Debug timing shows when the API first listed a message.
+- **Locals supporter counts as Sub** (badge level and the chat reader).
+- Version without a beta label.
+- **Tested:** 87 unit tests, mutation checks of the new logic, and a real headless Chrome with this extension against both real relays (16 steps: lock states, wrong and right secret, pairing code, Forget secret, program switch, old backup import, a real message through the relay). **Not verified:** Firefox (the manifest is checked only); real streams on Twitch, YouTube, Rumble and Kick; Locals supporter badges on a live Rumble chat; the Rumble API first-listing mark on a live stream.
+
+## 0.3.2 beta 10 (test version, Chrome only, not released)
+
+Debug timing: the relay's steps are corrected by the relay's clock difference (the log header shows it), and a new step shows when the voice engine finished the speech (needs SimpleVoice OBS 1.0.11). Otherwise as beta 9.
+
+## 0.3.2 beta 9 (test version, Chrome only, not released)
+
+Debug timing: when the log is empty, *Copy log* now says why (switch state in the background script, how many chat messages it got, how many had an emote or command). Otherwise as beta 8.
+
+## 0.3.2 beta 8 (test version, Chrome only, not released)
+
+Everything of beta 7, plus **Settings section 9, "Debug timing"**, to find out why a soundbite can start seconds late. Switched on, every message with an emote or a command gets the time of each step (chat page, background script, relay, OBS page, sound really started). *Copy log* puts the steps together as text to paste to Claude. Needs SimpleVoice OBS 1.0.10 for the steps after the extension; without it only the extension steps are logged. Off by default, takes effect without Save.
+
+- **Not verified:** a real stream; the steps on OBS's own browser; the Rumble API times (Rumble's clock has 1 second steps); the clipboard copy in Chrome beyond the page's own fallback text field.
+
 ## 0.3.2 beta 7 (test version, Chrome only, not released)
 
 Needs SimpleVoice OBS 1.0.9 (test build) for pairing, soundbite management and adding voices; works with VoiceStudio relay 0.1.1 or newer as before.

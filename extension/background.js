@@ -35,17 +35,26 @@ async function cooldownOk(key, seconds) {
   return true;
 }
 
-// ---- the relay must be new enough --------------------------------------------------------
-// The relay must answer GET /info with protocol 2 or higher (SimpleVoice OBS 1.0.0 or newer, relay 0.0.7 or newer)
-// and, for VoiceStudio, name the VoiceStudio address it uses (relay 0.1.1 or newer). If the relay is missing or too
-// old the extension refuses to work: nothing is sent, the icon shows a red "!" and the popup and the settings say why.
+// ---- the relay must be new enough and paired ---------------------------------------------
+// The relay must answer GET /info (open, no secret) with protocol 3 or higher, a version that is new enough
+// (relay 0.1.5, SimpleVoice OBS 1.1.0) and the program it serves (kind). Then the pairing secret is checked
+// with one call that needs it (GET /status). If the relay is missing, too old, the other program or does not
+// know the secret, the extension refuses to work: nothing is sent, the icon shows a red "!" and the popup and
+// the settings say why. The secret comes from the relay, is pasted once in the settings and is kept in
+// this browser only (never exported).
 let gate = { ok: null, at: 0, url: '', engine: '' };
+
+async function getSecret() {
+  const { sbPairSecret } = await chrome.storage.local.get('sbPairSecret');
+  return typeof sbPairSecret === 'string' ? sbPairSecret : '';
+}
 
 async function relayReady(cfg, force) {
   const url = S.trimUrl(cfg.relayUrl);
   const engine = S.isSimpleVoice(cfg) ? 'simplevoice' : 'voicestudio';
+  const secret = await getSecret();
   const now = Date.now();
-  if (!force && gate.ok !== null && gate.url === url && gate.engine === engine && now - gate.at < (gate.ok ? 15000 : 3000)) return gate.ok;
+  if (!force && gate.ok !== null && gate.url === url && gate.engine === engine && gate.paired === !!secret && now - gate.at < (gate.ok ? 15000 : 3000)) return gate.ok;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 2500);
   let next;
@@ -53,6 +62,14 @@ async function relayReady(cfg, force) {
     const res = await fetch(url + '/info', { cache: 'no-store', signal: ctrl.signal });
     const info = res.ok ? await res.json().catch(() => null) : null;
     next = S.checkRelayInfo(info, engine);
+    if (next.ok) {
+      if (!secret) next = { ok: false, reason: 'nosecret', version: next.version, kind: next.kind };
+      else {
+        const st = await S.relayFetch(secret, url + '/status?id=' + encodeURIComponent(cfg.overlayId || 'x') + '&ext=' + encodeURIComponent(chrome.runtime.getManifest().version), { cache: 'no-store', signal: ctrl.signal });
+        const state = S.pairingState(next, true, st.status);
+        if (state !== 'ready') next = { ok: false, reason: state === 'badsecret' ? 'badsecret' : 'down', version: next.version, kind: next.kind, error: 'HTTP ' + st.status };
+      }
+    }
   } catch (e) {
     next = { ok: false, reason: 'down', version: '', error: e.name === 'AbortError' ? 'no answer' : 'connection refused' };
   } finally {
@@ -61,6 +78,7 @@ async function relayReady(cfg, force) {
   next.at = Date.now();
   next.url = url;
   next.engine = engine;
+  next.paired = !!secret;
   const changed = gate.ok !== next.ok;
   gate = next;
   await chrome.storage.session.set({ relayGate: next });
@@ -75,23 +93,27 @@ async function relayReady(cfg, force) {
   return next.ok;
 }
 
-async function postToRelay(cfg, payload) {
+async function postToRelay(cfg, payload, D) {
+  if (D) { D.t.bs = Date.now(); payload.dbg = { n: D.n, t: Object.assign({}, D.t) }; }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 4000);
   try {
-    const res = await fetch(S.trimUrl(cfg.relayUrl) + '/send?id=' + encodeURIComponent(cfg.overlayId), {
+    const res = await S.relayFetch(await getSecret(), S.trimUrl(cfg.relayUrl) + '/send?id=' + encodeURIComponent(cfg.overlayId), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       signal: ctrl.signal
     });
     const data = await res.json().catch(() => ({}));
+    if (D) { D.t.bd = Date.now(); D.sent = res.ok && !!data.ok; if (!D.sent) D.why = 'relay refused (' + res.status + ')'; }
+    if (res.status === 401) gate = { ok: null, at: 0, url: '', engine: '' }; // the secret changed: check again before the next message
     if (!res.ok || !data.ok) throw new Error('Relay answered ' + res.status + (data.error ? ' (' + data.error + ')' : ''));
     const stats = await getStats();
     await saveStats({ sent: stats.sent + 1, lastAt: Date.now(), lastError: '', lastCommand: payload.command, listeners: data.listeners });
     chrome.action.setBadgeText({ text: '' });
     return { ok: true, listeners: data.listeners };
   } catch (e) {
+    if (D && !D.sent) { D.t.bd = D.t.bd || Date.now(); if (D.why === 'not sent') D.why = 'relay not reachable'; }
     const msg = e.name === 'AbortError' ? 'Relay did not answer' : (e.message || String(e));
     const stats = await getStats();
     await saveStats({ failed: stats.failed + 1, lastAt: Date.now(), lastError: 'Cannot reach relay: ' + msg, listeners: null });
@@ -214,8 +236,9 @@ async function refreshSoundbites(force) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 3000);
     try {
-      const res = await fetch(S.trimUrl(cfg.relayUrl) + '/v1/soundbites', { cache: 'no-store', signal: ctrl.signal });
-      if (res.ok) {
+      const secret = await getSecret();
+      const res = secret ? await S.relayFetch(secret, S.trimUrl(cfg.relayUrl) + '/v1/soundbites', { cache: 'no-store', signal: ctrl.signal }) : null;
+      if (res && res.ok) {
         const data = await res.json();
         names = (data.soundbites || []).map((e) => String(e.name || '')).filter(Boolean).slice(0, 400);
       }
@@ -276,21 +299,76 @@ function limitClips(text) {
   return run;
 }
 
+// ---- Debug timing (test build) --------------------------------------------------------------
+// When it is switched on in the settings, every chat message with an emote or a command gets a list of
+// times (milliseconds on this computer's clock) for each step, saved in the browser. The settings page
+// puts them together with the relay's and the OBS page's times, so a delay can be pinned to one step.
+// Switched off, nothing is measured or kept.
+const SW_START = Date.now(); // when this background script started (a late start shows up as a delay)
+let dbgOn = false;
+let dbgCount = 0;
+const dbgReady = chrome.storage.local.get('dbgOn').then((r) => { dbgOn = !!r.dbgOn; }, () => {});
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.dbgOn) dbgOn = !!ch.dbgOn.newValue; });
+
+function dbgStart(msg) {
+  const text = String(msg.text || '');
+  if (!dbgOn || !(text.charAt(0) === '!' || /:[^\s:]{1,60}:/.test(text))) return null;
+  const t = { sw: SW_START, ba: msg.recvAt || Date.now(), bh: Date.now() };
+  const ts = msg.ts || {};
+  ['cs', 'cw', 'hv'].forEach((k) => { if (typeof ts[k] === 'number') t[k] = ts[k]; });
+  const api = apiSeen.get(S.chatterKey(msg.platform, msg.user) + '|' + S.cleanText(text));
+  if (api) { t.rc = api.rc; t.rn = api.rn; t.ra = api.ra; }
+  return { n: Date.now() * 10 + (dbgCount++ % 10), t, src: msg.platform + ' page', text: text.slice(0, 60), why: 'not sent', sent: false };
+}
+function dbgMark(D, key) { if (D && D.t[key] === undefined) D.t[key] = Date.now(); }
+function dbgEnd(D, why) { if (D) D.why = why; }
+async function dbgSave(D) {
+  if (!D) return;
+  D.t.be = Date.now();
+  try {
+    const { dbgLog } = await chrome.storage.local.get('dbgLog');
+    const list = Array.isArray(dbgLog) ? dbgLog : [];
+    list.push({ n: D.n, src: D.src, text: D.text, why: D.sent ? 'sent' : D.why, t: D.t });
+    await chrome.storage.local.set({ dbgLog: list.slice(-200) });
+  } catch (e) { /* the log is only for testing */ }
+}
+
+// What the background script has seen since it started (for "Copy log" when the log is empty).
+const dbgStat = { since: SW_START, seen: 0, matched: 0, lastAt: 0 };
+
 async function handleChat(msg) {
-  if (isDuplicate(msg)) return;
+  await dbgReady;
+  dbgStat.seen++;
+  dbgStat.lastAt = Date.now();
+  const D = dbgStart(msg);
+  if (D) dbgStat.matched++;
+  try {
+    await handleChatInner(msg, D);
+  } finally {
+    await dbgSave(D);
+  }
+}
+
+async function handleChatInner(msg, D) {
+  if (isDuplicate(msg)) return dbgEnd(D, 'dropped: same message again');
   const cfg = await getConfig();
-  if (!cfg.enabled || !cfg.overlayId) return;
-  if (S.isIgnoredName(cfg, msg.user)) return; // completely ignored (bots and so on)
+  dbgMark(D, 'bc');
+  if (!cfg.enabled || !cfg.overlayId) return dbgEnd(D, 'dropped: extension off');
+  if (S.isIgnoredName(cfg, msg.user)) return dbgEnd(D, 'dropped: ignored name'); // completely ignored (bots and so on)
   msg = Object.assign({}, msg, { text: await restrictEmotes(cfg, msg) });
+  dbgMark(D, 'bl');
   msg = Object.assign({}, msg, { text: await limitClips(msg.text) });
+  dbgMark(D, 'bq');
   const result = S.parse(msg.text, cfg.mappings, { removeCommand: cfg.removeCommand, maxChars: cfg.maxChars });
   const who = S.chatterKey(msg.platform, msg.user);
 
   if (result.match) {
-    if (!(await mayUse(cfg, result.mapping, msg))) return;
-    if (!(await relayReady(cfg))) return;
-    if (!(await cooldownOk(who, cfg.cooldownSec))) return;
-    await postToRelay(cfg, S.buildPayload(cfg, result, { user: msg.user, platform: msg.platform }));
+    if (!(await mayUse(cfg, result.mapping, msg))) return dbgEnd(D, 'dropped: not allowed for this chatter');
+    dbgMark(D, 'bm');
+    if (!(await relayReady(cfg))) return dbgEnd(D, 'dropped: relay not ready');
+    dbgMark(D, 'br');
+    if (!(await cooldownOk(who, cfg.cooldownSec))) return dbgEnd(D, 'dropped: cooldown');
+    await postToRelay(cfg, S.buildPayload(cfg, result, { user: msg.user, platform: msg.platform }), D);
     return;
   }
 
@@ -298,21 +376,23 @@ async function handleChat(msg) {
   // A message that is only emotes plays its clips. A message with text and emotes plays the clips too; the
   // text is only read when "Read all chat" is on (then the whole line is read, clips inside it).
   const sbNames = await soundbiteNames(msg.text);
+  dbgMark(D, 'bn');
   const isOnly = sbNames.length && S.soundbiteOnly(msg.text, sbNames);
   const withText = sbNames.length && !isOnly && !cfg.readAll && S.emoteTokens(msg.text, sbNames).length;
   if (isOnly || withText) {
-    if (!(await relayReady(cfg))) return;
-    if (!(await cooldownOk('sb:' + who, cfg.cooldownSec))) return;
+    if (!(await relayReady(cfg))) return dbgEnd(D, 'dropped: relay not ready');
+    dbgMark(D, 'br');
+    if (!(await cooldownOk('sb:' + who, cfg.cooldownSec))) return dbgEnd(D, 'dropped: cooldown');
     // The relay says nothing for a clip, but the request carries a voice like every other one.
     const first = (cfg.mappings || []).find((m) => m.voice);
     const voice = cfg.allVoice || (first && first.voice) || 'default';
     const clipText = isOnly ? S.cleanText(msg.text) : S.emoteTokens(msg.text, sbNames).join(' ');
-    await postToRelay(cfg, S.buildChatPayload(cfg, clipText, voice, { user: msg.user, platform: msg.platform }, false));
+    await postToRelay(cfg, S.buildChatPayload(cfg, clipText, voice, { user: msg.user, platform: msg.platform }, false), D);
     return;
   }
 
   // ---- read all chat ----
-  if (!cfg.readAll) return;
+  if (!cfg.readAll) return dbgEnd(D, 'dropped: no clip left to play (spam limit, level or unknown emote)');
   const line = S.allLine(cfg, msg.text);
   if (!line.ok) return;
   if (!(await relayReady(cfg))) return;
@@ -336,7 +416,7 @@ async function handleChat(msg) {
   const now = Date.now();
   const withName = S.needsName(cfg, who, lastSpeaker, now);
   await chrome.storage.session.set({ lastSpeaker: { key: who, at: now } });
-  await postToRelay(cfg, S.buildChatPayload(cfg, line.text, pick.voice, { user: msg.user, platform: msg.platform }, withName));
+  await postToRelay(cfg, S.buildChatPayload(cfg, line.text, pick.voice, { user: msg.user, platform: msg.platform }, withName), D);
 }
 
 async function handleTest() {
@@ -403,12 +483,15 @@ async function checkForUpdate(force) {
 
 let chatQueue = Promise.resolve();
 
-// ---- Rumble chat from the Live Stream API (beta) -------------------------------------------------
-// With a Rumble key saved and a Rumble chat open in a tab, the chat is read from the API every 750 ms
-// instead of from the page. The API has the whole text with the emotes as :name:, so an emote needs no
-// picture learning, and it has the badges. If the API does not work, the page reader is used as before.
+// ---- Rumble: the Live Stream API keeps the subscriber list fresh --------------------------------
+// The chat page reader triggers the soundbites and commands. With a Rumble key saved and a Rumble chat open in
+// a tab, the API is asked every 750 ms only to keep the subscriber list and the owner name up to date (the
+// sure check for permission levels). It does not trigger anything. For the Debug timing it also notes when the
+// API first listed each message, so the page and the API can be compared.
 const RUMBLE_POLL_MS = 750;
 const rp = { running: false, lastTab: 0, okAt: 0, state: { seen: {}, primed: false } };
+// When the API first listed a message (user|text), for the Debug timing of the same message read from the page.
+const apiSeen = new Map();
 
 async function setRumbleApiState(ok, text) {
   try { await chrome.storage.session.set({ rumbleApi: { at: Date.now(), ok, text } }); } catch (e) { /* ignore */ }
@@ -429,22 +512,24 @@ async function rumblePollLoop() {
     if (Date.now() - rp.lastTab > 90000) { await setRumbleApiState(false, 'stopped (no Rumble chat open)'); return; }
     const t0 = Date.now();
     const answer = await askRumble(cfg);
+    const gotAt = Date.now();
     if (answer.data) {
       const parsed = S.parseRumbleAnswer(answer.data);
       if (parsed.ok) rumbleCache = { at: Date.now(), key: cfg.rumbleKey, parsed };
       const hasStream = Array.isArray(answer.data.livestreams) && answer.data.livestreams.some((l) => l && l.chat);
       const fresh = S.rumbleNewMessages(rp.state, answer.data);
       if (hasStream) rp.okAt = Date.now();
-      const text = hasStream ? 'reading the chat (every 0.75 s)' : 'no live stream found, the page reader is used';
+      const text = hasStream ? 'keeping the subscriber list up to date (every 0.75 s)' : 'no live stream found';
       if (text !== lastText) { lastText = text; await setRumbleApiState(hasStream, text); }
       else await chrome.storage.session.set({ rumbleApiTick: Date.now() }); // keeps this background script awake
-      for (const m of fresh) {
-        const msg = { type: 'chat', platform: 'rumble', user: m.user, text: m.text, badges: m.badges, id: 'api' };
-        chatQueue = chatQueue.then(() => handleChat(msg)).catch(() => {});
+      if (dbgOn) {
+        const now = Date.now();
+        apiSeen.forEach((v, k) => { if (now - v.ra > 60000) apiSeen.delete(k); });
+        for (const m of fresh) apiSeen.set(S.chatterKey('rumble', m.user) + '|' + S.cleanText(m.text), { ra: gotAt, rc: m.createdMs || 0, rn: answer.data && Number(answer.data.now) > 0 ? Number(answer.data.now) * 1000 : 0 });
       }
     } else {
       rp.okAt = 0;
-      const text = 'not working: ' + (answer.error || 'no answer') + ' (the page reader is used)';
+      const text = 'not working: ' + (answer.error || 'no answer');
       if (text !== lastText) { lastText = text; await setRumbleApiState(false, text); }
       else await chrome.storage.session.set({ rumbleApiTick: Date.now() });
     }
@@ -456,6 +541,10 @@ async function rumblePollLoop() {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || sender.id !== chrome.runtime.id) return false;
+  if (msg.type === 'dbgstate') {
+    sendResponse({ on: dbgOn, stat: dbgStat, version: chrome.runtime.getManifest().version });
+    return false;
+  }
   if (msg.type === 'chatstatus') {
     if (sender.tab) recordChatStatus(sender.tab.id, sender.frameId || 0, msg).catch(() => {});
     if (msg.platform === 'rumble') { rp.lastTab = Date.now(); startRumblePoll(); }
@@ -463,9 +552,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
   if (msg.type === 'chat') {
-    // While the Rumble API delivers the chat, the page reader's copy of a Rumble message is not used.
-    if (msg.platform === 'rumble' && Date.now() - rp.okAt < 4000) { sendResponse({ ok: true, skipped: 'api' }); return false; }
     // one at a time, in arrival order, so quick messages are spoken in the order they were written
+    msg.recvAt = Date.now();
     chatQueue = chatQueue.then(() => handleChat(msg)).then(() => sendResponse({ ok: true }), (e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }

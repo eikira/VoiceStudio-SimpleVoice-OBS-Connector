@@ -2,7 +2,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-A Chrome and Firefox extension that **reads stream chat aloud with your own voices**, through OBS. The speech is made by **[VoiceStudio](https://voicestudio.sh)** or by **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS)**; you choose in Settings.
+A Chrome and Firefox extension that **reads stream chat aloud with your own voices**, through OBS. The speech is made by **[VoiceStudio](https://voicestudio.sh)** or by **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS)**; you choose in Settings (the relay you pair with decides).
 
     chat:  !voice hello everyone      ->  the voice linked to !voice says "hello everyone"
     chat:  :choppa:                   ->  the sound clip of the emote :choppa: plays (SimpleVoice OBS)
@@ -16,8 +16,8 @@ Viewers type a command and some text. The extension picks up the messages that s
 | **Browser** | Chrome (other Chromium browsers should work, untested) or Firefox 128 or newer |
 | **OBS Studio** | any recent version (Browser Source) |
 | **Chat** | Twitch, YouTube, Rumble or Kick chat open in your browser (normal page or popout) |
-| **Speech, setup A** | **[VoiceStudio](https://voicestudio.sh)** plus the **[VoiceStudio OBS Connector Relay](https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest)**, version 0.1.1 or newer |
-| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). Pairing, soundbites and adding voices from the extension need version 1.0.9 or newer |
+| **Speech, setup A** | **[VoiceStudio](https://voicestudio.sh)** plus the **[VoiceStudio OBS Connector Relay](https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest)**, version 0.1.5 or newer |
+| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). version 1.1.0 or newer |
 
 The extension refuses to work without a running relay (or SimpleVoice OBS): the popup shows a red notice and the icon a red "!".
 
@@ -27,22 +27,21 @@ The extension refuses to work without a running relay (or SimpleVoice OBS): the 
 2. Chrome: `chrome://extensions` -> **Developer mode** -> **Load unpacked** -> choose that folder (the one with `manifest.json`).
 3. Install and start the relay (setup A) or SimpleVoice OBS (setup B).
 
-**Firefox** installs permanently only through the Mozilla add-on page (signed); it then updates by itself. For a test, unzip the Firefox zip, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on...** -> `manifest.json`. A temporary add-on, and its settings, are removed when Firefox closes: export your settings first (Settings -> 8).
+**Firefox** installs permanently only through the Mozilla add-on page (signed); it then updates by itself. For a test, unzip the Firefox zip, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on...** -> `manifest.json`. A temporary add-on, and its settings, are removed when Firefox closes: export your settings first (Settings -> 7).
 
-**Update:** download the new zip, unzip it over the old folder (or replace the old folder), then press **Reload** on the extension in `chrome://extensions`. Settings are kept as long as the folder is the same. Settings -> 7 shows when a new version exists and where the folder is. Nothing is installed automatically.
+**Update:** download the new zip, unzip it over the old folder (or replace the old folder), then press **Reload** on the extension in `chrome://extensions`. Settings are kept as long as the folder is the same. Settings -> 6 shows when a new version exists and where the folder is. Nothing is installed automatically.
 
 **Coming from 0.1.1:** the folder name changed, so Chrome sees a new extension. Once: Settings -> Backup -> Export in the old one, load the new folder, then Import.
 
 ## Set up
 
 1. Click the extension icon -> **Settings**.
-2. **Pairing (SimpleVoice OBS only):** in the SimpleVoice OBS control panel, section *Pairing*, copy the **pairing code** and paste it into the first line, then click **Connect**. It sets the relay address, selects SimpleVoice OBS, tests the secret and loads voices and soundbites. A plain secret only saves the secret. *Forget secret* removes only the secret.
-3. **1. OBS browser source:** in OBS add a Browser Source with the URL shown there. Do not tick "Shutdown source when not visible".
-4. **2. Speech engine:** choose VoiceStudio or SimpleVoice OBS (**Detect** selects the one that is running). Each program keeps its own settings for sections 2, 3 and 5.
-5. **3. Commands and voices:** **Load voices**, add a command (up to 8 characters, the `!` is added for you), pick a voice, set a speed (0.5 to 1.5). **Test** plays a sample in OBS. After switching engine, load the voices again.
-6. **Save**, open your chat (open tabs are picked up automatically) and use the popup's **Send test**.
+2. **Pairing with Speechrelay** (top section, required): start the relay (VoiceStudio OBS Connector Relay for VoiceStudio, or SimpleVoice OBS). Its page shows a **secret** and a **pairing code** (the code also holds the relay's address). Paste one of them into the first line and click **Connect**. Everything below stays locked until the relay accepts the secret, and nothing is spoken before that. The extension can never read or reset the secret; *Forget secret* only removes it here. Which program makes the speech is chosen in the same section (**Detect** or the relay's own answer selects it).
+3. **1. OBS browser source:** in OBS add a Browser Source with the URL shown there (it holds only the ID). Do not tick "Shutdown source when not visible".
+4. **2. Commands and voices:** **Load voices**, add a command (up to 8 characters, the `!` is added for you) and pick a voice. **Test** plays a sample in OBS. After switching program, load the voices again. Each program keeps its own commands and voices.
+5. **Save**, open your chat (open tabs are picked up automatically) and use the popup's **Send test**.
 
-With VoiceStudio the extension only knows the relay's address; the relay finds VoiceStudio (default `http://127.0.0.1:3900`, set on the relay). The relay on another computer: set its address as *Relay address* (or paste a pairing code) and allow the browser's permission question.
+The relay and SimpleVoice OBS are separate: the standalone relay serves VoiceStudio only, SimpleVoice OBS has its own relay, and both use port 8787, so only one runs at a time. The relay finds VoiceStudio itself (default `http://127.0.0.1:3900`, set on the relay). A relay on another computer: paste its pairing code (it sets the address) and allow the browser's permission question.
 
 ## Who may use a voice or a soundbite
 
@@ -59,24 +58,24 @@ A soundbite is a short sound clip (up to 15 seconds) for an emote written like `
 - **Manage:** *Load soundbites* lists them with play test, rename, remove (click twice) and the level. Adding and managing need the pairing secret; the buttons stay gray until it is saved.
 - **Spam protection:** the same clip plays at most once every 20 seconds, no matter who writes it, and a different clip waits 10 seconds after any clip. A clip that has to wait is skipped, the rest of the message stays. Both numbers can be changed or set to 0, which is not recommended.
 - A message with several clips and text plays in the written order as one piece (at most 6 clips, 30 seconds).
-- With VoiceStudio there are no soundbites: section 4 is folded and unusable.
+- With VoiceStudio there are no soundbites: section 3 is folded and unusable.
 
 ## Add a voice (SimpleVoice OBS, graphics card engine)
 
-In section 3: send a recording of one clear speaker (3 to 10 seconds work best, up to 20 are accepted; at most 50 MB). SimpleVoice OBS writes down the words, you check them, then save the voice. One at a time; the block stays folded until the graphics card engine runs and the secret is saved.
+In section 2: send a recording of one clear speaker (3 to 10 seconds work best, up to 20 are accepted; at most 50 MB). SimpleVoice OBS writes down the words, you check them, then save the voice. One at a time; the block stays folded until the graphics card engine runs and the relay is paired.
 
 ## Read all chat (optional)
 
-Section 5. Every chat line is read, not only commands; lines starting with `!` stay commands. Choose one fixed voice, a random voice per message, or a random voice per chatter (kept for the session). Optionally say the chatter's name first ("Paul says: ...") with its own voice. Not read: links, lines of only emotes, unknown `!` lines (switchable), ignored names (bots) and lines with a blocked word. Protection: a cooldown per chatter and a limit of waiting lines. Everything typed in chat is spoken on your stream, so use the block lists and keep your platform's rules.
+Section 4. Every chat line is read, not only commands; lines starting with `!` stay commands. Choose one fixed voice, a random voice per message, or a random voice per chatter (kept for the session). Optionally say the chatter's name first ("Paul says: ...") with its own voice. Not read: links, lines of only emotes, unknown `!` lines (switchable), ignored names (bots) and lines with a blocked word. Protection: a cooldown per chatter and a limit of waiting lines. Everything typed in chat is spoken on your stream, so use the block lists and keep your platform's rules.
 
 ## Backup
 
-Chrome keeps the settings together with the extension: deleting the folder loses them. **Settings -> 8** exports everything (commands, voices, options, addresses and the OBS ID) to one file and imports it again; the OBS URL keeps working. The pairing secret and the Rumble key are never exported. Keep the file private.
+Chrome keeps the settings together with the extension: deleting the folder loses them. **Settings -> 7** exports everything (commands, voices, options, addresses and the OBS ID) to one file and imports it again; the OBS URL keeps working. The pairing secret and the Rumble key are never exported. Keep the file private.
 
 ## Privacy
 
 - Chat, commands and settings go only to your relay, VoiceStudio or SimpleVoice OBS, never to a server of mine.
-- **Update check:** at most once a day the extension asks `api.github.com` which release is newest (a public page; GitHub sees your IP address). Switch it off in Settings -> 7.
+- **Update check:** at most once a day the extension asks `api.github.com` which release is newest (a public page; GitHub sees your IP address). Switch it off in Settings -> 6.
 - Only messages starting with `!` (or holding a soundbite emote) are looked at, unless *Read all chat* is on.
 - Access: the four chat sites and `127.0.0.1` / `localhost`. A relay on another computer is contacted only after you allow that address. The Rumble key goes only to Rumble's own API; the pairing secret only to your relay.
 

@@ -1,0 +1,117 @@
+'use strict';
+// The extension's real signing code against the real relay programs over HTTP.
+// Needs the compiled relays: RELAY_BIN_VS (VoiceStudio relay) and RELAY_BIN_SV (SimpleVoice OBS relay).
+// Without them these tests are skipped.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { spawn } = require('child_process');
+const S = require('../extension/lib/shared.js');
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const ID = 'e2etest1234567890';
+
+async function start(bin, secretRel) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-'));
+  const exe = path.join(dir, 'relay');
+  fs.copyFileSync(bin, exe);
+  fs.chmodSync(exe, 0o755);
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const env = Object.assign({}, process.env, { RELAY_UPDATE_URL: 'http://127.0.0.1:9/none', XDG_CONFIG_HOME: dir, HOME: dir, APPDATA: dir });
+  const proc = spawn(exe, ['--port', String(port)], { stdio: 'ignore', env });
+  const base = 'http://127.0.0.1:' + port;
+  for (let i = 0; ; i++) {
+    try { const r = await fetch(base + '/info'); if (r.ok) break; } catch (e) { /* not up yet */ }
+    if (i > 60) throw new Error('relay did not start');
+    await wait(100);
+  }
+  const secret = fs.readFileSync(path.join(dir, secretRel), 'utf8').trim();
+  return { base, secret, stop: () => proc.kill() };
+}
+
+function listen(base) {
+  return new Promise((resolve) => {
+    const events = [];
+    const req = http.get(base + '/events?id=' + ID, (res) => {
+      res.setEncoding('utf8');
+      let buf = '';
+      res.on('data', (c) => { buf += c; let i; while ((i = buf.indexOf('\n\n')) >= 0) { const m = /^data: (.*)$/m.exec(buf.slice(0, i)); buf = buf.slice(i + 2); if (m) events.push(JSON.parse(m[1])); } });
+      resolve({ events, close: () => req.destroy() });
+    });
+  });
+}
+
+function wav() {
+  const n = 1600, b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  return b;
+}
+
+for (const [label, envName, secretRel] of [['VoiceStudio relay', 'RELAY_BIN_VS', 'pairing-secret.txt'], ['SimpleVoice OBS relay', 'RELAY_BIN_SV', path.join('SimpleVoiceOBS', 'pairing-secret.txt')]]) {
+  const bin = process.env[envName];
+  const opts = { skip: bin ? false : envName + ' is not set' };
+
+  test(label + ': signed status and a message that reaches the OBS page', opts, async () => {
+    const R = await start(bin, secretRel);
+    try {
+      const l = await listen(R.base);
+      await wait(100);
+      const st = await S.relayFetch(R.secret, R.base + '/status?id=' + ID + '&ext=0.3.5');
+      assert.strictEqual(st.status, 200);
+      assert.strictEqual((await st.json()).listeners, 1);
+      const payload = S.buildChatPayload({ engine: 'voicestudio', maxQueue: 5 }, 'hello world', 'v', { user: 'u', platform: 'test' }, false);
+      const r = await S.relayFetch(R.secret, R.base + '/send?id=' + ID, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      assert.strictEqual(r.status, 200, await r.clone().text());
+      await wait(200);
+      assert.ok(l.events.length >= 1 && l.events[0].text === 'hello world', JSON.stringify(l.events));
+      // a wrong secret is refused
+      const bad = await S.relayFetch('x'.repeat(24), R.base + '/status?id=' + ID);
+      assert.strictEqual(bad.status, 401);
+      // /info needs nothing and names protocol 4
+      const info = await (await fetch(R.base + '/info')).json();
+      assert.strictEqual(info.protocol, S.RELAY_MIN_PROTOCOL);
+      l.close();
+    } finally { R.stop(); }
+  });
+
+  test(label + ': the clock of this computer being wrong is corrected once', opts, async () => {
+    const R = await start(bin, secretRel);
+    try {
+      S.resetClock();
+      const realNow = Date.now;
+      Date.now = () => realNow() - 10 * 60 * 1000; // this computer is ten minutes behind
+      try {
+        const st = await S.relayFetch(R.secret, R.base + '/status?id=' + ID);
+        assert.strictEqual(st.status, 200, 'refused once, corrected, accepted');
+      } finally { Date.now = realNow; S.resetClock(); }
+    } finally { R.stop(); }
+  });
+}
+
+test('SimpleVoice OBS relay: a signed upload with a body hash, then the clip is listed', { skip: process.env.RELAY_BIN_SV ? false : 'RELAY_BIN_SV is not set' }, async () => {
+  const R = await start(process.env.RELAY_BIN_SV, path.join('SimpleVoiceOBS', 'pairing-secret.txt'));
+  try {
+    const fd = new FormData();
+    fd.append('name', 'clapper');
+    fd.append('volume', '100');
+    fd.append('audio', new Blob([wav()]), 'clapper.wav');
+    const up = await S.relayFetch(R.secret, R.base + '/v1/soundbites/add', { method: 'POST', body: fd });
+    const d = await up.json();
+    assert.ok(up.status === 200 && d.ok, JSON.stringify(d));
+    const list = await (await S.relayFetch(R.secret, R.base + '/v1/soundbites')).json();
+    assert.ok(list.soundbites.some((c) => c.name === 'clapper'), JSON.stringify(list));
+    // the play test of the settings page: a message with just :clapper: goes through /send
+    const l = await listen(R.base);
+    await wait(100);
+    const r = await S.relayFetch(R.secret, R.base + '/send?id=' + ID, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(S.buildChatPayload({ engine: 'simplevoice', maxQueue: 5 }, ':clapper:', 'default', { user: 'settings', platform: 'settings' }, false)) });
+    assert.strictEqual(r.status, 200);
+    await wait(300);
+    assert.ok(l.events.length >= 1, 'the OBS page got the clip message');
+    l.close();
+  } finally { R.stop(); }
+});

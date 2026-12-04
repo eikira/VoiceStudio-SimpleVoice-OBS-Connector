@@ -91,6 +91,7 @@
       function process(el) {
         if (dead || pending.has(el)) return;
         pending.add(el);
+        var seenAt = Date.now(); // for "Debug timing" in the settings
         setTimeout(function () {
           pending.delete(el);
           var info;
@@ -119,7 +120,9 @@
           recent[key] = now;
           Object.keys(recent).forEach(function (k) { if (now - recent[k] > 10000) delete recent[k]; });
           info.text = text;
-          safeSend({ type: 'chat', platform: opts.platform, user: info.user || '', text: info.text, badges: info.badges || [], id: info.id || '' });
+          var sentAt = Date.now();
+          safeSend({ type: 'chat', platform: opts.platform, user: info.user || '', text: info.text, badges: info.badges || [], id: info.id || '',
+            ts: { cs: seenAt, cw: sentAt, hv: document.visibilityState === 'visible' ? 0 : 1 } });
           if (firstOfKind) report();
         }, opts.settleMs || SETTLE_MS);
       }

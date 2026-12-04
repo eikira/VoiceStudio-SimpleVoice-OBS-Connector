@@ -3,6 +3,7 @@
   var S = window.VSShared;
   var $ = function (id) { return document.getElementById(id); };
   var cfg = null;
+  if ($('version')) $('version').textContent = chrome.runtime.getManifest().version;
 
   function paint(el, text, cls) {
     el.textContent = text;
@@ -38,15 +39,17 @@
 
       var ctrl = new AbortController();
       var timer = setTimeout(function () { ctrl.abort(); }, 2000);
-      fetch(S.trimUrl(cfg.relayUrl) + '/status?id=' + encodeURIComponent(cfg.overlayId), { signal: ctrl.signal })
-        .then(function (r) { return r.json(); })
+      chrome.storage.local.get('sbPairSecret').then(function (sec) {
+        return S.relayFetch(sec.sbPairSecret, S.trimUrl(cfg.relayUrl) + '/status?id=' + encodeURIComponent(cfg.overlayId) + '&ext=' + encodeURIComponent(chrome.runtime.getManifest().version), { signal: ctrl.signal });
+      })
+        .then(function (r) { if (r.status === 401) { var e = new Error('unpaired'); e.unpaired = true; throw e; } return r.json(); })
         .then(function (d) {
           paint($('relay'), 'running', 'good');
           $('relayHint').hidden = true;
           paint($('obs'), d.listeners > 0 ? 'connected' : 'not connected', d.listeners > 0 ? 'good' : 'muted');
         })
-        .catch(function () {
-          paint($('relay'), 'not running', 'bad');
+        .catch(function (e) {
+          paint($('relay'), e && e.unpaired ? 'not paired' : 'not running', 'bad');
           $('relayHint').hidden = true; // the red box above already says it
           paint($('obs'), '-', 'muted');
         })
@@ -64,7 +67,7 @@
         var hasClips = !!(c.soundbites && c.soundbites.names && c.soundbites.names.length);
         // Soundbites work best with the key, so the line stays visible (with a hint) while there are clips and no key.
         $('rapiLine').hidden = !hasKey && !hasClips;
-        $('rapi').textContent = !hasKey ? 'no key: recommended for soundbites (Settings)'
+        $('rapi').textContent = !hasKey ? 'no key: strongly recommended (Settings)'
           : !st || Date.now() - st.at > 120000 ? 'waiting for a Rumble chat' : st.text;
       });
     });
@@ -158,7 +161,7 @@
   chrome.runtime.sendMessage({ type: 'updatecheck' }, function () { void chrome.runtime.lastError; showUpdate(); });
   showUpdate();
 
-  $('version').textContent = chrome.runtime.getManifest().version_name || chrome.runtime.getManifest().version;
+  $('version').textContent = chrome.runtime.getManifest().version;
   gateCheck(true);
   refresh();
   refreshChat();

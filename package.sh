@@ -5,7 +5,7 @@
 #   dist/VoiceStudio-SimpleVoice-OBS-Connector-<version>-Firefox.zip  (manifest: background.scripts only; files at the
 #       top of the zip: this is the file to upload to addons.mozilla.org)
 # extension/ is the source and also the Chrome version (load it unpacked in Chrome for development).
-# manifests/chrome.json and manifests/firefox.json differ only in "background", "content_security_policy" and "browser_specific_settings" (Firefox only), and "version_name" (test builds, Chrome only).
+# manifests/chrome.json and manifests/firefox.json differ only in "background", "content_security_policy" and "browser_specific_settings" (Firefox only).
 set -e
 cd "$(dirname "$0")"
 NAME=VoiceStudio-SimpleVoice-OBS-Connector

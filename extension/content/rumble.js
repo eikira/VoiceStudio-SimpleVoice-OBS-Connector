@@ -60,6 +60,17 @@ try {
 } catch (e) { /* extension reloaded */ }
 setInterval(learnEmotes, 4000);
 
+// At most once every 2 seconds, so a busy chat does not make the page read its data again and again.
+var lastRelearn = 0;
+function relearnNow() {
+  var now = Date.now();
+  if (now - lastRelearn < 2000) return;
+  lastRelearn = now;
+  learnEmotes();
+  if (!pageDataFound) pageDataFound = learnFromPageData();
+}
+var pageDataFound = false;
+
 // The message text. A picture is written as :name: when its name is known and has a sound clip; any
 // other picture adds nothing, as before. A picture with a name in alt or title is read from there too.
 function messageText(node, isEmote) {
@@ -68,6 +79,7 @@ function messageText(node, isEmote) {
     if (n.nodeType === 3) { out += n.textContent; return; }
     if (n.nodeType !== 1) return;
     if (n.tagName === 'IMG') {
+      if (!emoteByPicture[pictureKey(n)]) relearnNow(); // a picture that is not known yet: look at the page again now, not only at the next timer
       var names = [emoteByPicture[pictureKey(n)], n.getAttribute('alt'), n.getAttribute('title'), n.getAttribute('data-emote'), n.getAttribute('data-name'), n.getAttribute('aria-label')];
       for (var i = 0; i < names.length; i++) {
         var nm = String(names[i] || '').replace(/:/g, '').trim();
@@ -89,10 +101,11 @@ function rowBadges(el) {
     var t = (String(img.getAttribute('title') || '') + ' ' + String(img.getAttribute('src') || '')).toLowerCase();
     if (t.indexOf('admin') !== -1) out.push('admin');
     else if (t.indexOf('moderator') !== -1) out.push('moderator');
+    else if (t.indexOf('locals') !== -1) out.push('subscriber'); // a Locals supporter counts as a Sub (before the supporter words below)
     else if (t.indexOf('supporter++') !== -1 || t.indexOf('whale_blue') !== -1) out.push('whale-blue');
     else if (t.indexOf('supporter+') !== -1 || t.indexOf('whale_yellow') !== -1) out.push('whale-yellow');
     else if (t.indexOf('supporter') !== -1 || t.indexOf('whale_gray') !== -1) out.push('whale-gray');
-    else if (/\bsub\b/.test(t) || t.indexOf('locals') !== -1) out.push('subscriber');
+    else if (/\bsub\b/.test(t)) out.push('subscriber');
   });
   if (el.classList.contains('chat-history--subscribed') && out.indexOf('subscriber') === -1) out.push('subscriber');
   return out;

@@ -48,15 +48,9 @@ test('collapses whitespace, strips zero-width characters, truncates by character
   assert.strictEqual(Array.from(emoji.spoken).length, 10);
 });
 
-test('speed is limited to 0.5-1.5 in 0.1 steps', () => {
-  assert.strictEqual(S.parseSpeed('1,26'), 1.3);
-  assert.strictEqual(S.parseSpeed('9'), 1.5);
-  assert.strictEqual(S.parseSpeed('0.01'), 0.5);
-  assert.strictEqual(S.parseSpeed(1.1), 1.1);
-  assert.strictEqual(S.parseSpeed(''), null);
-  assert.strictEqual(S.parseSpeed('fast'), null);
-  assert.strictEqual(S.parseSpeed(null), null);
-  assert.deepStrictEqual(S.speedChoices(), ['0.5', '0.6', '0.7', '0.8', '0.9', '1.0', '1.1', '1.2', '1.3', '1.4', '1.5']);
+test('speed is gone: nothing about speed or format is kept, sent or offered', () => {
+  ['parseSpeed', 'speedChoices', 'speechEndpoint', 'SPEED_MIN', 'SPEED_MAX', 'probeEngines', 'chooseEngine', 'probe'].forEach((k) => assert.strictEqual(S[k], undefined, k));
+  ['speed', 'format', 'voiceStudioUrl'].forEach((k) => { assert.ok(!(k in S.DEFAULTS), k); assert.ok(S.PROFILE_KEYS.indexOf(k) === -1, k); });
 });
 
 test('commands: 8 characters after the "!" are fine, 9 are refused with an explanation', () => {
@@ -76,22 +70,18 @@ test('default message limit is 190 characters', () => {
   assert.strictEqual(Array.from(r.spoken).length, 190);
 });
 
-test('payload uses per-voice speed/model, falling back to defaults', () => {
-  const cfg = Object.assign({}, S.DEFAULTS, { voiceStudioUrl: 'http://127.0.0.1:3900/', model: 'tts-1-hd', speed: 0.9, format: 'wav' });
+test('payload uses the per-voice model, falling back to the default; no speed, format or address is sent', () => {
+  const cfg = Object.assign({}, S.DEFAULTS, { model: 'tts-1-hd' });
   const hazed = S.buildPayload(cfg, S.parse('!hazed hi', mappings, opts), { user: 'Jess', platform: 'twitch' });
-  assert.deepStrictEqual(hazed, {
-    endpoint: 'http://127.0.0.1:8787/vs/v1/audio/speech', model: 'tts-1-hd', voice: 'hazed', format: 'wav',
-    text: 'hi', user: 'Jess', platform: 'twitch', command: 'hazed', speed: 1.1
-  });
+  assert.deepStrictEqual(hazed, { model: 'tts-1-hd', voice: 'hazed', text: 'hi', user: 'Jess', platform: 'twitch', command: 'hazed' });
   const mao = S.buildPayload(cfg, S.parse('!mao hi', mappings, opts), {});
   assert.strictEqual(mao.model, 'tts-1');   // per-voice model override
-  assert.strictEqual(mao.speed, 0.9);       // falls back to the default speed
+  assert.ok(!('speed' in mao) && !('format' in mao) && !('endpoint' in mao));
 });
 
-test('speechBody matches the request VoiceStudio expects', () => {
+test('speechBody: the text, the voice and the model; always WAV on the relay, so no format is sent', () => {
   const cfg = Object.assign({}, S.DEFAULTS);
-  assert.deepStrictEqual(S.speechBody(cfg, { voice: 'hazed', speed: '1.1' }, 'hi'),
-    { model: 'tts-1-hd', input: 'hi', voice: 'hazed', response_format: 'wav', speed: 1.1 });
+  assert.deepStrictEqual(S.speechBody(cfg, { voice: 'hazed', speed: '1.1' }, 'hi'), { model: 'tts-1-hd', input: 'hi', voice: 'hazed' });
 });
 
 test('overlay URL and permission patterns', () => {
@@ -123,8 +113,8 @@ test('update check: version comparison', () => {
 });
 
 test('settings backup: export then import gives the same settings', () => {
-  const cfg = { enabled: true, relayUrl: 'http://127.0.0.1:8787/', overlayId: 'abcdefgh1234', voiceStudioUrl: 'http://192.168.1.20:3900', model: 'omnivoice', format: 'mp3', speed: 1.2,
-    mappings: [{ command: '!Hazed', voice: 'hazed', voiceName: 'Hazed', speed: '1.1', model: '' }, { command: 'mao', voice: 'mao-voice', speed: 1.5, model: 'tts-1' }],
+  const cfg = { enabled: true, relayUrl: 'http://127.0.0.1:8787/', overlayId: 'abcdefgh1234', model: 'omnivoice',
+    mappings: [{ command: '!Hazed', voice: 'hazed', voiceName: 'Hazed', model: '' }, { command: 'mao', voice: 'mao-voice', model: 'tts-1' }],
     removeCommand: false, maxChars: 250, cooldownSec: 7, updateCheck: false, stats: 'not exported' };
   const doc = S.buildExport(cfg, '0.1.0');
   assert.strictEqual(doc.app, 'VoiceStudio+SimpleVoice OBS Connector');
@@ -136,8 +126,8 @@ test('settings backup: export then import gives the same settings', () => {
   assert.strictEqual(r.config.overlayId, 'abcdefgh1234');
   assert.strictEqual(r.config.relayUrl, 'http://127.0.0.1:8787');
   assert.deepStrictEqual(r.config.mappings, [
-    { command: 'hazed', voice: 'hazed', voiceName: 'Hazed', speed: '1.1', model: '', access: 'everyone' },
-    { command: 'mao', voice: 'mao-voice', voiceName: '', speed: '1.5', model: 'tts-1', access: 'everyone' }]);
+    { command: 'hazed', voice: 'hazed', voiceName: 'Hazed', model: '', access: 'everyone' },
+    { command: 'mao', voice: 'mao-voice', voiceName: '', model: 'tts-1', access: 'everyone' }]);
   assert.strictEqual(r.config.updateCheck, false);
   assert.strictEqual(r.config.removeCommand, false);
   // a second round gives the same thing
@@ -153,21 +143,19 @@ test('settings backup: refuses files that are not ours, accepts old files with m
   const r = S.parseImport(JSON.stringify({ app: 'VoiceStudio OBS Connector', kind: 'settings', format: 1, settings: { mappings: [{ command: 'a', voice: 'v' }] } }), 'keepkeepkeep');
   assert.strictEqual(r.ok, true);
   assert.strictEqual(r.config.overlayId, 'keepkeepkeep');
-  assert.strictEqual(r.config.voiceStudioUrl, 'http://127.0.0.1:3900');
   assert.strictEqual(r.config.maxChars, 190);
 });
 
 test('settings backup: tampered values are cleaned, not trusted', () => {
-  const r = S.sanitizeConfig({ relayUrl: 'javascript:alert(1)', voiceStudioUrl: 'file:///etc/passwd', overlayId: '../x', model: 5, format: 'exe', speed: 99, maxChars: 1e9, cooldownSec: -3,
+  const r = S.sanitizeConfig({ relayUrl: 'javascript:alert(1)', overlayId: '../x', model: 5, format: 'exe', speed: 99, maxChars: 1e9, cooldownSec: -3,
     mappings: [{ command: 'toolongcmd9', voice: 'v' }, { command: 'ok', voice: 'v', speed: '0.01' }, { command: 'OK', voice: 'w' }, { command: 'x', voice: '' }, 7, null, { command: 'bad cmd!', voice: 'v' }], evil: true }, 'mine12345');
   assert.strictEqual(r.config.relayUrl, 'http://127.0.0.1:8787');
-  assert.strictEqual(r.config.voiceStudioUrl, 'http://127.0.0.1:3900');
   assert.strictEqual(r.config.overlayId, 'mine12345');
-  assert.strictEqual(r.config.format, 'wav');
-  assert.strictEqual(r.config.speed, 1.5);
+  assert.ok(!('format' in r.config) && !('speed' in r.config) && !('voiceStudioUrl' in r.config), 'old speed, format and VoiceStudio address are ignored');
   assert.strictEqual(r.config.maxChars, 2000);
   assert.strictEqual(r.config.cooldownSec, 0);
-  assert.deepStrictEqual(r.config.mappings.map((m) => m.command + ':' + m.speed), ['ok:0.5']);
+  assert.deepStrictEqual(r.config.mappings.map((m) => m.command), ['ok']);
+  assert.ok(r.config.mappings.every((m) => !('speed' in m)));
   assert.strictEqual(r.config.evil, undefined);
   assert.ok(r.warnings.length >= 5);
   const many = S.sanitizeConfig({ mappings: Array.from({ length: 300 }, (_, i) => ({ command: 'c' + i, voice: 'v' })) });
@@ -236,14 +224,43 @@ test('names and payloads', () => {
   assert.strictEqual(two.text, 'hi'); assert.deepStrictEqual([two.intro.text, two.intro.voice], ['Paul says', 'narrator']);
 });
 
-test('relay gate', () => {
-  assert.strictEqual(S.checkRelayInfo({ version: '0.1.1', protocol: 2 }).ok, true);
-  assert.strictEqual(S.checkRelayInfo({ version: '0.0.6' }).ok, false);
-  assert.strictEqual(S.checkRelayInfo({ version: '0.0.6' }).reason, 'old');
-  assert.strictEqual(S.checkRelayInfo(null).ok, false);
-  assert.match(S.relayGateMessage({ ok: false, reason: 'old', version: '0.0.6' }), /too old.*0\.1\.1/);
-  assert.match(S.relayGateMessage({ ok: false, reason: 'down', error: 'no answer' }), /not running/);
+test('relay gate: protocol 4, the program it serves, and the minimum version of that program', () => {
+  const vs = { kind: 'voicestudio', name: 'VoiceStudio OBS Connector Relay', version: '0.1.5', protocol: 4 };
+  const sv = { kind: 'simplevoice', name: 'SimpleVoice OBS Relay', version: '1.1.0', protocol: 4 };
+  assert.deepStrictEqual(S.checkRelayInfo(vs, 'voicestudio'), { ok: true, reason: '', version: '0.1.5', kind: 'voicestudio' });
+  assert.strictEqual(S.checkRelayInfo(sv, 'simplevoice').ok, true);
+  assert.strictEqual(S.RELAY_MIN_PROTOCOL, 4);
+  assert.deepStrictEqual(S.RELAY_MIN_VERSIONS, { voicestudio: '0.1.5', simplevoice: '1.1.0' });
+  assert.strictEqual(S.checkRelayInfo(Object.assign({}, vs, { protocol: 3 }), 'voicestudio').reason, 'old', 'protocol 3 sent the secret in clear: refused');
+  assert.strictEqual(S.checkRelayInfo(Object.assign({}, vs, { version: '0.1.4' }), 'voicestudio').reason, 'old');
+  assert.strictEqual(S.checkRelayInfo(Object.assign({}, vs, { version: '0.2.0' }), 'voicestudio').ok, true);
+  assert.strictEqual(S.checkRelayInfo(Object.assign({}, sv, { version: '1.0.13' }), 'simplevoice').reason, 'old');
+  assert.strictEqual(S.checkRelayInfo(Object.assign({}, vs, { protocol: 2 }), 'voicestudio').reason, 'old');
+  assert.strictEqual(S.checkRelayInfo({ version: '0.1.5', protocol: 4 }, 'voicestudio').reason, 'old', 'no kind: an older relay');
+  assert.strictEqual(S.checkRelayInfo({ kind: 'other', version: '9.9.9', protocol: 4 }, 'voicestudio').reason, 'old');
+  assert.strictEqual(S.checkRelayInfo(Object.assign({}, vs, { version: 'beta' }), 'voicestudio').reason, 'old');
+  assert.strictEqual(S.checkRelayInfo(null, 'voicestudio').reason, 'old');
+  // the relay decides: the other program is its own answer, and the version of that program is checked first
+  const other = S.checkRelayInfo(sv, 'voicestudio');
+  assert.deepStrictEqual([other.ok, other.reason, other.kind], [false, 'other', 'simplevoice']);
+  assert.strictEqual(S.checkRelayInfo(Object.assign({}, sv, { version: '1.0.0' }), 'voicestudio').reason, 'old');
   assert.strictEqual(S.relayGateMessage({ ok: true }), '');
+});
+
+test('pairing: states, messages and the Authorization header', () => {
+  const ok = { ok: true, reason: '', kind: 'voicestudio' };
+  assert.strictEqual(S.pairingState(ok, false, 0), 'nosecret');
+  assert.strictEqual(S.pairingState(ok, true, 200), 'ready');
+  assert.strictEqual(S.pairingState(ok, true, 401), 'badsecret');
+  assert.strictEqual(S.pairingState(ok, true, 500), 'down');
+  assert.strictEqual(S.pairingState({ ok: false, reason: 'down' }, true, 200), 'down');
+  assert.strictEqual(S.pairingState({ ok: false, reason: 'old' }, true, 200), 'old');
+  assert.strictEqual(S.pairingState({ ok: false, reason: 'other' }, true, 200), 'other');
+  assert.match(S.relayGateMessage({ ok: false, reason: 'nosecret', engine: 'voicestudio' }), /not paired.*Pairing with Speechrelay.*Connect/);
+  assert.match(S.relayGateMessage({ ok: false, reason: 'badsecret', engine: 'voicestudio', url: 'http://10.0.0.5:8787' }), /did not accept the pairing secret/);
+  assert.match(S.relayGateMessage({ ok: false, reason: 'other', engine: 'voicestudio', kind: 'simplevoice' }), /serves SimpleVoice OBS, not VoiceStudio/);
+  assert.match(S.relayGateShort({ ok: false, reason: 'nosecret' }), /Not paired/);
+  assert.match(S.relayGateShort({ ok: false, reason: 'badsecret' }), /secret is wrong/);
 });
 
 test('sanitizeConfig keeps and bounds the read-all keys', () => {
@@ -259,7 +276,7 @@ test('same-voice name line never exceeds the relay limit of 2000 characters', ()
 });
 
 // ---- speech engine: VoiceStudio or SimpleVoice OBS (0.2.0) -------------------------------------
-const svCfg = { engine: 'simplevoice', relayUrl: 'http://127.0.0.1:8787/', voiceStudioUrl: 'http://127.0.0.1:3900', model: 'tts-1-hd', format: 'mp3', speed: 1 };
+const svCfg = { engine: 'simplevoice', relayUrl: 'http://127.0.0.1:8787/', model: 'tts-1-hd' };
 const vsCfg = Object.assign({}, svCfg, { engine: 'voicestudio' });
 
 test('engine: default is VoiceStudio, so an old saved setup behaves exactly as before', () => {
@@ -273,30 +290,25 @@ test('engine: default is VoiceStudio, so an old saved setup behaves exactly as b
   assert.strictEqual(S.engineName({}), 'VoiceStudio');
 });
 
-test('engine: VoiceStudio requests are unchanged', () => {
+test('engine: VoiceStudio is reached through the relay (/vs); its model is the saved one or the command\'s own', () => {
   assert.strictEqual(S.speechBase(vsCfg), 'http://127.0.0.1:8787/vs');
-  assert.strictEqual(S.speechEndpoint(vsCfg), 'http://127.0.0.1:8787/vs/v1/audio/speech');
   const b = S.speechBody(vsCfg, { voice: 'hazed', model: 'tts-1', speed: '1.2' }, 'hi');
-  assert.deepStrictEqual(b, { model: 'tts-1', input: 'hi', voice: 'hazed', response_format: 'mp3', speed: 1.2 });
+  assert.deepStrictEqual(b, { model: 'tts-1', input: 'hi', voice: 'hazed' });
+  assert.strictEqual(S.speechBody(vsCfg, { voice: 'hazed' }, 'hi').model, 'tts-1-hd');
 });
 
-test('engine: SimpleVoice OBS uses the relay address, its one model and WAV, whatever was saved for VoiceStudio', () => {
+test('engine: SimpleVoice OBS uses the relay address and its one model, whatever was saved for VoiceStudio', () => {
   assert.strictEqual(S.speechBase(svCfg), 'http://127.0.0.1:8787');
-  assert.strictEqual(S.speechEndpoint(svCfg), 'http://127.0.0.1:8787/v1/audio/speech');
   const b = S.speechBody(svCfg, { voice: 'Heart', model: 'tts-1', speed: '0.6' }, 'hi');
-  assert.strictEqual(b.model, 'omnivoice');
-  assert.strictEqual(b.response_format, 'wav');
-  assert.strictEqual(b.voice, 'Heart');
-  assert.strictEqual(b.speed, 0.6); // the extension does not clamp: SimpleVoice OBS raises it for imported voices itself
-  const p = S.buildPayload(svCfg, { mapping: { voice: 'Heart', speed: '' }, spoken: 'hi', command: 'heart' }, {});
-  assert.strictEqual(p.endpoint, 'http://127.0.0.1:8787/v1/audio/speech');
+  assert.deepStrictEqual(b, { model: 'omnivoice', input: 'hi', voice: 'Heart' });
+  const p = S.buildPayload(svCfg, { mapping: { voice: 'Heart' }, spoken: 'hi', command: 'heart' }, {});
+  assert.deepStrictEqual(Object.keys(p).sort(), ['command', 'model', 'platform', 'text', 'user', 'voice']);
   assert.strictEqual(p.model, 'omnivoice');
-  assert.strictEqual(p.format, 'wav');
   // chat lines and the "Paul says" part use the same engine
   const chat = S.buildChatPayload(Object.assign({}, svCfg, { allNameVoice: 'Bella', allSayName: true }), 'hello', 'Heart', { user: 'Paul' }, true);
-  assert.strictEqual(chat.endpoint, 'http://127.0.0.1:8787/v1/audio/speech');
   assert.strictEqual(chat.model, 'omnivoice');
   assert.strictEqual(chat.intro.model, 'omnivoice');
+  assert.ok(!('endpoint' in chat) && !('speed' in chat.intro));
 });
 
 test('engine: the choice survives export and import; old files without it mean VoiceStudio', () => {
@@ -310,112 +322,17 @@ test('engine: the choice survives export and import; old files without it mean V
 
 test('engine: gate messages name the right program and download page', () => {
   assert.match(S.relayGateMessage({ ok: false, reason: 'down', error: 'connection refused', engine: 'simplevoice' }), /SimpleVoice OBS is not running/);
-  assert.match(S.relayGateMessage({ ok: false, reason: 'old', engine: 'simplevoice' }), /1\.0\.0 or newer/);
-  assert.match(S.relayGateMessage({ ok: false, reason: 'down', error: 'x' }), /This extension needs relay 0\.1\.1/);
+  assert.match(S.relayGateMessage({ ok: false, reason: 'old', engine: 'simplevoice', version: '1.0.13' }), /1\.1\.0 or newer/);
+  assert.match(S.relayGateMessage({ ok: false, reason: 'old', engine: 'voicestudio', version: '0.1.4' }), /relay 0\.1\.5 or newer/);
+  assert.match(S.relayGateMessage({ ok: false, reason: 'down', error: 'x', engine: 'voicestudio' }), /The relay is not running/);
+  assert.doesNotMatch(S.relayGateMessage({ ok: false, reason: 'down', error: 'x', engine: 'voicestudio' }), /SimpleVoice OBS instead/);
   assert.strictEqual(S.relayPage('simplevoice'), 'https://github.com/eikira/SimpleVoice-OBS/releases/latest');
   assert.strictEqual(S.relayPage('voicestudio'), S.RELAY_RELEASES_PAGE);
   assert.strictEqual(S.relayGateMessage({ ok: true }), '');
 });
 
-// A fake fetch: `servers` maps a base address to what answers there.
-function fakeFetch(servers) {
-  return function (url) {
-    const base = Object.keys(servers).filter((b) => url.indexOf(b + '/') === 0).sort((a, b) => b.length - a.length)[0]; // the longest match: VoiceStudio is a path of the relay address
-    const s = base && servers[base];
-    if (!s) return Promise.reject(new Error('connection refused'));
-    const path = base === VSA ? '/health' : '/v1/models'; // VoiceStudio (through the relay: /vs/health), SimpleVoice OBS /v1/models
-    if (url !== base + path) return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
-    return Promise.resolve({ ok: s.ok !== false, status: s.ok === false ? 404 : 200, json: () => (s.badJson ? Promise.reject(new Error('x')) : Promise.resolve(s.body)) });
-  };
-}
-const flags = (p) => p.then((r) => ({ simplevoice: r.simplevoice, voicestudio: r.voicestudio }));
-const SVA = 'http://127.0.0.1:8787', VSA = 'http://127.0.0.1:8787/vs'; // VoiceStudio is asked through the relay
-const models = { object: 'list', data: [{ id: 'omnivoice' }] };
-const health = { status: 'ok', device: 'cuda', engine: 'omnivoice', version: '1.2.3' };
-
-test('detect: finds which program answers', async () => {
-  const cfg = { relayUrl: SVA + '/', voiceStudioUrl: 'ignored' };
-  assert.deepStrictEqual(await flags(S.probeEngines(fakeFetch({ [SVA]: { body: models } }), cfg, 50)), { simplevoice: true, voicestudio: false });
-  assert.deepStrictEqual(await flags(S.probeEngines(fakeFetch({ [VSA]: { body: health } }), cfg, 50)), { simplevoice: false, voicestudio: true });
-  assert.deepStrictEqual(await flags(S.probeEngines(fakeFetch({ [SVA]: { body: models }, [VSA]: { body: health } }), cfg, 50)), { simplevoice: true, voicestudio: true });
-  assert.deepStrictEqual(await flags(S.probeEngines(fakeFetch({}), cfg, 50)), { simplevoice: false, voicestudio: false });
-});
-
-test('detect: the standalone relay (no /v1/models) and broken answers do not count as SimpleVoice OBS', async () => {
-  const cfg = { relayUrl: SVA, voiceStudioUrl: 'ignored' };
-  assert.deepStrictEqual(await flags(S.probeEngines(fakeFetch({ [SVA]: { ok: false } }), cfg, 50)), { simplevoice: false, voicestudio: false });
-  assert.deepStrictEqual(await flags(S.probeEngines(fakeFetch({ [SVA]: { badJson: true } }), cfg, 50)), { simplevoice: false, voicestudio: false });
-  assert.deepStrictEqual(await flags(S.probeEngines(fakeFetch({ [SVA]: { body: { error: 'x' } } }), cfg, 50)), { simplevoice: false, voicestudio: false });
-  assert.deepStrictEqual(await flags(S.probeEngines(fakeFetch({ [SVA]: { body: 'text' } }), cfg, 50)), { simplevoice: false, voicestudio: false });
-});
-
-test('detect: a program that never answers does not hang the check', async () => {
-  const hang = () => new Promise(() => {});
-  const t = Date.now();
-  // AbortController cannot stop a fake that ignores it, so the real fetch is what ends it; here we only check that a refusal is fast
-  const r = await flags(S.probeEngines(() => Promise.reject(new Error('refused')), { relayUrl: SVA, voiceStudioUrl: 'ignored' }, 50));
-  assert.deepStrictEqual(r, { simplevoice: false, voicestudio: false });
-  assert.ok(Date.now() - t < 1000);
-  void hang;
-});
-
-test('detect: both programs are asked on the relay address (VoiceStudio through the relay, /vs)', async () => {
-  const urls = [];
-  const f = (u, o) => { urls.push(u); return fakeFetch({ [SVA]: { body: models } })(u, o); };
-  const r = await flags(S.probeEngines(f, { relayUrl: SVA + '/' }, 50));
-  assert.deepStrictEqual(r, { simplevoice: true, voicestudio: false });
-  assert.deepStrictEqual(urls.sort(), [SVA + '/v1/models', SVA + '/vs/health']);
-});
-
-test('detect: the choice only changes when exactly one program answers', () => {
-  assert.deepStrictEqual(S.chooseEngine({ simplevoice: true, voicestudio: false }, 'voicestudio'), { engine: 'simplevoice', change: true, note: 'simplevoice' });
-  assert.deepStrictEqual(S.chooseEngine({ simplevoice: true, voicestudio: false }, 'simplevoice'), { engine: 'simplevoice', change: false, note: 'simplevoice' });
-  assert.deepStrictEqual(S.chooseEngine({ simplevoice: false, voicestudio: true }, 'simplevoice'), { engine: 'voicestudio', change: true, note: 'voicestudio' });
-  assert.deepStrictEqual(S.chooseEngine({ simplevoice: true, voicestudio: true }, 'simplevoice'), { engine: 'simplevoice', change: false, note: 'both' });
-  assert.deepStrictEqual(S.chooseEngine({ simplevoice: true, voicestudio: true }, 'voicestudio'), { engine: 'voicestudio', change: false, note: 'both' });
-  assert.deepStrictEqual(S.chooseEngine({ simplevoice: false, voicestudio: false }, 'simplevoice'), { engine: 'simplevoice', change: false, note: 'none' });
-  assert.deepStrictEqual(S.chooseEngine({ simplevoice: false, voicestudio: false }, 'garbage'), { engine: 'voicestudio', change: false, note: 'none' });
-});
-
-test('detect: says why nothing was found, and waits long enough for a slow start', async () => {
-  const cfg = { relayUrl: SVA, voiceStudioUrl: 'ignored' };
-  const refused = await S.probeEngines(() => Promise.reject(new TypeError('Failed to fetch')), cfg, 50);
-  assert.match(refused.why.simplevoice, /connection refused/);
-  const notList = await S.probeEngines(fakeFetch({ [VSA]: { body: { error: 'x' } }, [SVA]: { ok: false } }), cfg, 50);
-  assert.match(notList.why.voicestudio, /not with a VoiceStudio health answer/);
-  assert.match(notList.why.simplevoice, /HTTP 404/);
-  // a server that never answers, but honours the abort signal like a real fetch
-  const hang = (u, o) => new Promise((res, rej) => { o.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))); });
-  const slow = await S.probeEngines(hang, cfg, 60);
-  assert.match(slow.why.voicestudio, /no answer within/);
-  // a VoiceStudio that needs 3 seconds is found with the default wait (simulated with a short wait here)
-  const late = (u, o) => new Promise((res, rej) => {
-    const t = setTimeout(() => res({ ok: true, status: 200, json: () => Promise.resolve(u.endsWith('/health') ? health : { data: [] }) }), 150);
-    o.signal.addEventListener('abort', () => { clearTimeout(t); rej(Object.assign(new Error('aborted'), { name: 'AbortError' })); });
-  });
-  assert.strictEqual((await S.probeEngines(late, cfg, 1000)).voicestudio, true);
-  assert.strictEqual((await S.probeEngines(late, cfg, 50)).voicestudio, false);
-});
-
-test('detect: the request is as plain as the Load buttons (no extra options besides the abort signal)', async () => {
-  const seen = [];
-  const f = (u, o) => { seen.push(Object.keys(o).sort().join(',')); return Promise.reject(new Error('x')); };
-  await S.probeEngines(f, { relayUrl: SVA, voiceStudioUrl: 'ignored' }, 50);
-  assert.deepStrictEqual(seen, ['signal', 'signal']);
-});
-
-test('detect: VoiceStudio is asked /health (never the slow /v1/models) and a starting VoiceStudio is explained', async () => {
-  const urls = [];
-  const f = (u) => { urls.push(u); return u.indexOf(VSA + '/') === 0 ? Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({ status: 'starting' }) }) : Promise.reject(new Error('x')); };
-  const r = await S.probeEngines(f, { relayUrl: SVA, voiceStudioUrl: 'ignored' }, 50);
-  assert.deepStrictEqual(urls.sort(), [SVA + '/v1/models', VSA + '/health'].sort());
-  assert.strictEqual(r.voicestudio, false);
-  assert.match(r.why.voicestudio, /still starting/);
-  assert.strictEqual((await S.probeEngines(fakeFetch({ [VSA]: { body: { status: 'ok' } } }), { relayUrl: SVA, voiceStudioUrl: 'ignored' }, 50)).voicestudio, false);
-});
-
 // ---- each program keeps its own setup (sections 2, 3 and 4) ----
-const mk = (c, v) => ({ command: c, voice: v, voiceName: '', speed: '', model: '', access: 'everyone' });
+const mk = (c, v) => ({ command: c, voice: v, voiceName: '', model: '', access: 'everyone' });
 
 test('profiles: a config made before two setups existed becomes the setup of the selected program', () => {
   const a = S.completeProfiles({ engine: 'voicestudio', mappings: [mk('a', 'v1')], model: 'tts-1' });
@@ -466,7 +383,7 @@ test('profiles: an old export file (flat, format 1, old app name) fills the sele
 test('profiles: broken data in the other setup is cleaned, not trusted', () => {
   const r = S.sanitizeConfig({ engine: 'voicestudio', profiles: { simplevoice: { mappings: [{ command: 'toolongcommand', voice: 'v' }, mk('ok', 'v')], speed: 99, allVoiceMode: 'x' } } }, 'abcdefgh1234');
   assert.deepStrictEqual(r.config.profiles.simplevoice.mappings, [mk('ok', 'v')]);
-  assert.strictEqual(r.config.profiles.simplevoice.speed, 1.5);
+  assert.ok(!('speed' in r.config.profiles.simplevoice), 'an old speed is dropped');
   assert.strictEqual(r.config.profiles.simplevoice.allVoiceMode, 'fixed');
   assert.ok(r.warnings.some((w) => /SimpleVoice OBS/.test(w)));
 });
@@ -533,32 +450,19 @@ test('detect: the listening text', () => {
   assert.strictEqual(S.listeningText({}), '');
 });
 
-test('relay gate: the standalone VoiceStudio relay while SimpleVoice OBS is selected says so; messages name the address and both programs', () => {
-  const vsRelay = { ok: true, name: 'VoiceStudio OBS Connector Relay', version: '0.1.1', protocol: 2, voicestudio: 'http://127.0.0.1:3900' };
+test('relay gate: each relay serves one program; messages name the address and the program', () => {
+  const vsRelay = { ok: true, name: 'VoiceStudio OBS Connector Relay', kind: 'voicestudio', version: '0.1.5', protocol: 4, voicestudio: 'http://127.0.0.1:3900' };
   const g = S.checkRelayInfo(vsRelay, 'simplevoice');
   assert.strictEqual(g.ok, false);
   assert.strictEqual(g.reason, 'other');
-  assert.match(S.relayGateMessage(Object.assign({ engine: 'simplevoice', url: 'http://10.10.10.16:8787' }, g)), /VoiceStudio relay.*SimpleVoice OBS.*selected/);
+  assert.match(S.relayGateMessage(Object.assign({ engine: 'simplevoice', url: 'http://10.10.10.16:8787' }, g)), /at http:\/\/10\.10\.10\.16:8787 serves VoiceStudio, not SimpleVoice OBS/);
   assert.strictEqual(S.checkRelayInfo(vsRelay, 'voicestudio').ok, true);
-  assert.strictEqual(S.checkRelayInfo({ ok: true, name: 'SimpleVoice OBS Relay', version: '1.0.2', protocol: 2 }, 'simplevoice').ok, true);
-  assert.strictEqual(S.checkRelayInfo(vsRelay).ok, true, 'no engine given: as before');
+  assert.strictEqual(S.checkRelayInfo({ ok: true, name: 'SimpleVoice OBS Relay', kind: 'simplevoice', version: '1.1.0', protocol: 4 }, 'simplevoice').ok, true);
   const sv = S.relayGateMessage({ ok: false, reason: 'down', error: 'no answer', engine: 'simplevoice', url: 'http://127.0.0.1:8787' });
-  assert.match(sv, /not reachable at http:\/\/127\.0\.0\.1:8787/);
-  assert.match(sv, /Choose VoiceStudio/);
+  assert.match(sv, /did not answer at http:\/\/127\.0\.0\.1:8787/);
   assert.match(sv, /pairing code/);
   const vs = S.relayGateMessage({ ok: false, reason: 'down', error: 'no answer', engine: 'voicestudio', url: 'http://10.10.10.16:8787' });
-  assert.match(vs, /not reachable at http:\/\/10\.10\.10\.16:8787/);
-  assert.match(vs, /SimpleVoice OBS instead/);
-});
-
-test('relay gate: with VoiceStudio selected the relay must be one that passes VoiceStudio through', () => {
-  const oldRelay = { ok: true, name: 'VoiceStudio OBS Connector Relay', version: '0.0.9', protocol: 2, listening: '127.0.0.1' };
-  const g = S.checkRelayInfo(oldRelay, 'voicestudio');
-  assert.strictEqual(g.ok, false);
-  assert.strictEqual(g.reason, 'old');
-  assert.match(S.relayGateMessage(Object.assign({ engine: 'voicestudio' }, g)), /too old.*0\.1\.1/);
-  assert.strictEqual(S.checkRelayInfo(Object.assign({}, oldRelay, { version: '0.1.1', voicestudio: 'http://127.0.0.1:3900' }), 'voicestudio').ok, true);
-  assert.strictEqual(S.checkRelayInfo(oldRelay, 'simplevoice').reason, 'other', 'SimpleVoice OBS selected: the other message');
+  assert.match(vs, /did not answer at http:\/\/10\.10\.10\.16:8787/);
 });
 
 test('soundbites: a message of only known emotes is a soundbite message', () => {
@@ -738,4 +642,170 @@ test('spam limits: same clip 20 s for everybody, a different clip 10 s after any
   r = S.applyClipLimits(':wow: :wow: :choppa:', names, off, null, 5);
   assert.strictEqual(r.text, ':wow: :wow: :choppa:');
   assert.deepStrictEqual(S.soundbiteLimits({ clip: 'x', gap: -5 }), { clip: 20, gap: 0 });
+});
+
+test('debug timing: merge puts the relay and OBS steps next to the extension steps; the text names the longest wait', () => {
+  const local = [{ n: 5, src: 'rumble API', text: ':choppa:', why: 'sent', t: { sw: 1000, ba: 2000, bh: 2010, bs: 2020, bd: 2030, be: 2035, hv: 1 } }];
+  const remote = [{ n: 5, t: { bs: 2020, rs: 2022, rb: 2023, oe: 2025, oq: 2025, oa: 2026, oh: 2040, od: 5100, op: 5101, os: 5120, oz: 6000 } }];
+  const m = S.debugMerge(local, remote);
+  assert.strictEqual(m.length, 1);
+  assert.strictEqual(m[0].t.os, 5120);
+  assert.strictEqual(m[0].t.bd, 2030);
+  const text = S.formatDebugLog({ Extension: 'x' }, m);
+  assert.match(text, /^Extension: x/);
+  assert.match(text, /chat to sound started: 3120 ms/);
+  assert.match(text, /longest wait: 3060 ms before "audio downloaded"/);
+  assert.match(text, /in the background/);
+  assert.match(text, /SOUND STARTED/);
+  const noObs = S.formatDebugLog({}, S.debugMerge(local, []));
+  assert.match(noObs, /no sound time from OBS/);
+  assert.strictEqual(S.debugMerge(null, null).length, 0);
+});
+
+test('debug timing: relay steps are moved by the relay clock difference', () => {
+  const local = [{ n: 1, src: 'x', text: 't', why: 'sent', t: { bs: 1000, bd: 1005 } }];
+  const remote = [{ n: 1, t: { bs: 1000, rs: 1680, sr: 1700, sp: 2600, sd: 2700, oe: 1010 } }];
+  const m = S.debugMerge(local, remote, 677);
+  assert.strictEqual(m[0].t.rs, 1003);
+  assert.strictEqual(m[0].t.sp, 1923);
+  assert.strictEqual(m[0].t.oe, 1010, 'OBS page times are not moved');
+  assert.match(S.formatDebugLog({}, m), /voice engine finished the speech/);
+});
+
+// ---- 0.3.5: Locals supporter = Sub; Rumble reader helpers ---------------------------------------------
+test('levels: a Locals supporter counts as a Sub, before the supporter words are looked at', () => {
+  assert.strictEqual(S.badgeLevel(['locals_supporter']), 1);
+  assert.strictEqual(S.badgeLevel(['Locals Supporter']), 1);
+  assert.strictEqual(S.badgeLevel(['locals']), 1);
+  assert.strictEqual(S.badgeLevel(['supporter']), 2, 'a plain supporter is still the gray whale level');
+  assert.strictEqual(S.badgeLevel(['locals_supporter', 'whale-blue']), 4, 'the highest still wins');
+  assert.strictEqual(S.badgeLevel(['moderator', 'locals_supporter']), 5);
+  assert.strictEqual(S.levelAllows('subs', S.chatterRank(['locals_supporter'], '')), true);
+  assert.strictEqual(S.levelAllows('supporter', S.chatterRank(['locals_supporter'], '')), false, 'a Sub is not a whale');
+});
+
+function loadRumbleReader(pictures) {
+  // pictures: what document.querySelectorAll('[data-js-emote]') finds; a function so that it can change between calls
+  const vm = require('vm'), fs = require('fs'), path = require('path');
+  const el = (attrs) => ({ tagName: 'IMG', getAttribute: (k) => (k in attrs ? attrs[k] : null) });
+  const ctx = vm.createContext({
+    document: { querySelectorAll: (sel) => (sel === '[data-js-emote]' ? pictures() : []) },
+    chrome: { storage: { local: { get() {}, set() {} } }, runtime: { sendMessage() {} } },
+    VSCapture: { start() {} }, self: {}, setInterval: () => 0, clearInterval() {}, Date, Object, String, Array
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'content', 'rumble.js'), 'utf8'), ctx);
+  return { ctx, img: el };
+}
+
+test('rumble reader: a Locals supporter badge is read as subscriber, before the supporter words', () => {
+  const { ctx } = loadRumbleReader(() => []);
+  const row = (imgs, cls) => ({ classList: { contains: (c) => cls.indexOf(c) !== -1 }, querySelectorAll: () => imgs.map((a) => ({ getAttribute: (k) => a[k] || null })) });
+  const badges = (imgs, cls) => Array.from(ctx.rowBadges(row(imgs, cls || [])));
+  assert.deepStrictEqual(badges([{ title: 'Locals supporter', src: 'https://rumble.com/i/badges/locals_48.png' }]), ['subscriber']);
+  assert.deepStrictEqual(badges([{ title: 'Locals Supporter', src: 'x/supporter_locals.png' }]), ['subscriber'], 'the word supporter must not make it a whale');
+  assert.deepStrictEqual(badges([{ title: 'Supporter', src: 'x/whale_gray_48.png' }]), ['whale-gray']);
+  assert.deepStrictEqual(badges([{ src: 'x/moderator_48.png' }, { src: 'x/locals_48.png' }]), ['moderator', 'subscriber']);
+  assert.deepStrictEqual(badges([], ['chat-history--subscribed']), ['subscriber']);
+});
+
+test('rumble reader: a picture that is not known yet is looked up in the page again at once (at most every 2 seconds)', () => {
+  let page = [];
+  const { ctx, img } = loadRumbleReader(() => page);
+  const pic = (file) => ({ tagName: 'IMG', getAttribute: (k) => (k === 'src' ? 'https://ugc.rumble.com/emotes/' + file : null), childNodes: [] });
+  const node = (file) => ({ childNodes: [{ nodeType: 1, tagName: 'IMG', getAttribute: (k) => (k === 'src' ? 'https://ugc.rumble.com/emotes/' + file + '?v=1' : null) }] });
+  const isEmote = (n) => n === 'bbc';
+  assert.strictEqual(ctx.messageText(node('iw9Cc.baa.png'), isEmote), '', 'not known and not in the page: nothing is added');
+  // the page now has the emote button; within 2 seconds the page is not read again
+  const button = { tagName: 'BUTTON', getAttribute: (k) => (k === 'data-js-emote' ? ':bbc:' : null), querySelector: () => pic('iw9Cc.baa.png') };
+  page = [button];
+  assert.strictEqual(ctx.messageText(node('iw9Cc.baa.png'), isEmote), '', 'throttled: the page was read just now');
+  ctx.lastRelearn = 0;   // 2 seconds later
+  assert.strictEqual(ctx.messageText(node('iw9Cc.baa.png'), isEmote).trim(), ':bbc:', 'now the name is learned and the picture is turned back into :bbc:');
+  void img;
+});
+
+// ---- signed calls (protocol 4): the same vectors the relays test in Go -----------------------------
+const VEC_SECRET = '0123456789abcdef01234567';
+const VEC_NONCE = '0123456789abcdef0123456789abcdef';
+
+test('signedHeader gives the values both relays expect (shared test vectors)', async () => {
+  assert.strictEqual(await S.signedHeader(VEC_SECRET, 'POST', 'http://127.0.0.1:8787/send?id=abc_DEF-12', new TextEncoder().encode('{"text":"hi"}'), 1733300000000, VEC_NONCE),
+    'SV4 t=1733300000000 n=' + VEC_NONCE + ' s=f1ba5c1fa01bf49674db1a6e3b318ba7fe7378d8f1d3090568249f298dd940b8');
+  assert.strictEqual(await S.signedHeader(VEC_SECRET, 'GET', 'http://192.168.1.5:8787/status?id=x', null, 1733300000000, VEC_NONCE),
+    'SV4 t=1733300000000 n=' + VEC_NONCE + ' s=03dab118ded1d6e7ff193b7bface0257f4dbe8f65a2e8b3fe1df8ade73a0c94e', 'the host is not signed, the path and query are');
+  assert.notStrictEqual(await S.signedHeader(VEC_SECRET, 'post', 'http://x/send?id=abc_DEF-12', new TextEncoder().encode('{"text":"hi"}'), 1733300000000, VEC_NONCE), undefined);
+});
+
+test('relayFetch signs, sends the signed bytes and never sends the secret itself', async () => {
+  const seen = [];
+  const fake = async (url, o) => { seen.push({ url, o }); return { ok: true, status: 200 }; };
+  await S.relayFetch(VEC_SECRET, 'http://127.0.0.1:8787/send?id=a', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"a":1}' }, fake);
+  const h = seen[0].o.headers;
+  assert.match(h.Authorization, /^SV4 t=\d+ n=[0-9a-f]{32} s=[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(seen[0]).includes(VEC_SECRET), 'the secret does not travel');
+  assert.strictEqual(h['Content-Type'], 'application/json');
+  assert.strictEqual(seen[0].o.body, '{"a":1}');
+  // two calls never share a nonce
+  await S.relayFetch(VEC_SECRET, 'http://127.0.0.1:8787/send?id=a', { method: 'POST', body: '{"a":1}' }, fake);
+  assert.notStrictEqual(seen[1].o.headers.Authorization.split(' n=')[1].split(' ')[0], h.Authorization.split(' n=')[1].split(' ')[0]);
+  // no secret: nothing is added
+  await S.relayFetch('', 'http://127.0.0.1:8787/status?id=a', {}, fake);
+  assert.strictEqual(seen[2].o.headers, undefined);
+});
+
+test('relayFetch signs a FormData upload over exactly the bytes it sends', async () => {
+  const crypto = require('crypto');
+  let sent;
+  const fake = async (url, o) => { sent = o; return { ok: true, status: 200 }; };
+  const fd = new FormData();
+  fd.append('name', 'hello');
+  fd.append('audio', new Blob([Buffer.from([1, 2, 3, 4, 5])]), 'a.wav');
+  await S.relayFetch(VEC_SECRET, 'http://127.0.0.1:8787/v1/soundbites/add', { method: 'POST', body: fd }, fake);
+  assert.ok(sent.body instanceof Uint8Array, 'the bytes that were hashed are the bytes that are sent');
+  assert.match(sent.headers['Content-Type'], /^multipart\/form-data; boundary=/);
+  const m = /t=(\d+) n=([0-9a-f]+) s=([0-9a-f]+)/.exec(sent.headers.Authorization);
+  const text = ['SV4', 'POST', '/v1/soundbites/add', m[1], m[2], crypto.createHash('sha256').update(sent.body).digest('hex')].join('\n');
+  assert.strictEqual(m[3], crypto.createHmac('sha256', VEC_SECRET).update(text).digest('hex'));
+});
+
+test('relayFetch corrects its clock once when the relay says the time is wrong, and not forever', async () => {
+  S.resetClock();
+  const relayNow = Date.now() + 5 * 60 * 1000;   // the relay is five minutes ahead
+  let calls = 0;
+  const fake = async (url, o) => {
+    calls++;
+    const t = Number(/t=(\d+)/.exec(o.headers.Authorization)[1]);
+    if (Math.abs(t - relayNow) > 60000) return { ok: false, status: 401, json: async () => ({ ok: false, clock: true, time: relayNow }), clone() { return this; } };
+    return { ok: true, status: 200 };
+  };
+  const res = await S.relayFetch(VEC_SECRET, 'http://127.0.0.1:8787/status?id=a', {}, fake);
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(calls, 2, 'one refusal, one retry');
+  calls = 0;
+  await S.relayFetch(VEC_SECRET, 'http://127.0.0.1:8787/status?id=a', {}, fake);
+  assert.strictEqual(calls, 1, 'the offset is remembered');
+  // a relay that keeps saying "clock" is asked only twice
+  S.resetClock();
+  let n = 0;
+  const stubborn = async () => { n++; return { ok: false, status: 401, json: async () => ({ clock: true, time: 1 }), clone() { return this; } }; };
+  const r2 = await S.relayFetch(VEC_SECRET, 'http://127.0.0.1:8787/status?id=a', {}, stubborn);
+  assert.strictEqual(r2.status, 401);
+  assert.strictEqual(n, 2);
+  // a plain wrong-secret 401 is not retried
+  S.resetClock();
+  n = 0;
+  const wrong = async () => { n++; return { ok: false, status: 401, json: async () => ({ ok: false }), clone() { return this; } }; };
+  await S.relayFetch(VEC_SECRET, 'http://127.0.0.1:8787/status?id=a', {}, wrong);
+  assert.strictEqual(n, 1);
+  S.resetClock();
+});
+
+test('relay not reachable: a refused connection says "not running", no answer says "did not answer" and names the address and the firewall', () => {
+  const refused = S.relayGateMessage({ ok: false, reason: 'down', error: 'connection refused', engine: 'simplevoice', url: 'http://127.0.0.1:8787' });
+  assert.match(refused, /SimpleVoice OBS is not running at http:\/\/127\.0\.0\.1:8787 \(connection refused\)/);
+  assert.doesNotMatch(refused, /firewall/);
+  const silent = S.relayGateMessage({ ok: false, reason: 'down', error: 'no answer', engine: 'voicestudio', url: 'http://192.168.1.20:8787' });
+  assert.match(silent, /The relay did not answer at http:\/\/192\.168\.1\.20:8787/);
+  assert.match(silent, /firewall/);
+  assert.match(silent, /Listening address/);
 });
