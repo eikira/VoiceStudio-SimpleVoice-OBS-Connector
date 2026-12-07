@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>VoiceStudio+SimpleVoice OBS Connector</title>
+<script src="lib/theme.js"></script>
+<script src="lib/keepsel.js"></script>
 <link rel="stylesheet" href="ui.css">
 </head>
 <body class="popup">
@@ -13,21 +15,26 @@
   <div id="updateBox" class="update" hidden><b>Update available: <span id="updateVer"></span></b> <a id="updateLink" href="#" target="_blank" rel="noopener">Download</a><div class="muted" style="font-size:11px">Replace the old files, then reload. Steps are in Settings.</div></div>
   <div class="line"><span class="muted" id="relayLabel">Relay</span><span id="relay">checking...</span></div>
   <div class="muted" id="relayHint" style="font-size:11px;margin-bottom:4px" hidden><span id="relayHintText">The relay is a small program that must be running.</span> <a id="relayHintLink" href="https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest" target="_blank" rel="noopener">Download it</a></div>
-  <div class="line"><span class="muted">OBS page</span><span id="obs">-</span></div>
   <div class="line"><span class="muted">Chat</span><span id="chat">-</span></div>
   <div class="muted" id="chatHint" style="font-size:11px;margin-bottom:4px"></div>
-  <div class="line" id="rapiLine" hidden><span class="muted">Rumble API</span><span id="rapi">-</span></div>
   <div class="line"><span class="muted">Commands/Voices</span><span id="cmds">-</span></div>
   <div class="line"><span class="muted">Soundbites</span><span id="sbinfo">-</span></div>
   <div class="line"><span class="muted">Sent</span><span id="sent">0</span></div>
   <div class="status bad" id="err"></div>
+  <div class="muted urlHead">OBS addresses (click to copy)</div>
+  <div class="urlRow" id="urlRow">
+    <button class="urlBtn" data-which="global" title="Global address: every platform"><img src="icons/url-global.webp" alt="Global"><span class="chain" hidden></span></button>
+    <button class="urlBtn" data-which="rumble" title="Rumble address"><img src="icons/url-rumble.webp" alt="Rumble"><span class="chain" hidden></span></button>
+    <button class="urlBtn" data-which="youtube" title="YouTube address"><img src="icons/url-youtube.webp" alt="YouTube"><span class="chain" hidden></span></button>
+    <button class="urlBtn" data-which="twitch" title="Twitch address"><img src="icons/url-twitch.webp" alt="Twitch"><span class="chain" hidden></span></button>
+    <button class="urlBtn" data-which="kick" title="Kick address (not tested by the author)"><img src="icons/url-kick.webp" alt="Kick"><span class="chain" hidden></span></button>
+  </div>
   <div class="btns">
-    <button id="copy">Copy URL</button>
     <button id="test">Send test</button>
     <button id="settings">Settings</button>
   </div>
   <div class="status" id="msg"></div>
-  <div class="muted" style="font-size:11px;margin-top:8px">Version <span id="version"></span> &middot; free and open source (GPL-3.0)</div>
+  <div class="muted" style="font-size:11px;margin-top:8px">Free and open source (GPL-3.0)</div>
   <script src="lib/shared.js"></script>
   <script src="popup.js"></script>
 </body>

@@ -16,8 +16,8 @@ Viewers type a command and some text. The extension picks up the messages that s
 | **Browser** | Chrome (other Chromium browsers should work, untested) or Firefox 128 or newer |
 | **OBS Studio** | any recent version (Browser Source) |
 | **Chat** | Twitch, YouTube, Rumble or Kick chat open in your browser (normal page or popout) |
-| **Speech, setup A** | **[VoiceStudio](https://voicestudio.sh)** plus the **[VoiceStudio OBS Connector Relay](https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest)**, version 0.1.5 or newer |
-| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). version 1.1.0 or newer |
+| **Speech, setup A** | **[VoiceStudio](https://voicestudio.sh)** plus the **[VoiceStudio OBS Connector Relay](https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest)**, version 0.1.5 or newer (0.2.0 for the role check) |
+| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). version 1.1.0 or newer (1.2.0 for the OBS addresses and the role check) |
 
 The extension refuses to work without a running relay (or SimpleVoice OBS): the popup shows a red notice and the icon a red "!".
 
@@ -33,11 +33,15 @@ The extension refuses to work without a running relay (or SimpleVoice OBS): the 
 
 **Coming from 0.1.1:** the folder name changed, so Chrome sees a new extension. Once: Settings -> Backup -> Export in the old one, load the new folder, then Import.
 
+## The popup
+
+One row of five address buttons: **global**, Rumble, YouTube, Twitch, Kick. A click copies that OBS address. A tiny green chain on a button means an OBS page is connected to that address, a crossed chain means none is. With VoiceStudio only the global button is used. *Send test* and *Settings* are below.
+
 ## Set up
 
 1. Click the extension icon -> **Settings**.
 2. **Pairing with Speechrelay** (top section, required): start the relay (VoiceStudio OBS Connector Relay for VoiceStudio, or SimpleVoice OBS). Its page shows a **secret** and a **pairing code** (the code also holds the relay's address). Paste one of them into the first line and click **Connect**. Everything below stays locked until the relay accepts the secret, and nothing is spoken before that. The extension can never read or reset the secret; *Forget secret* only removes it here. Which program makes the speech is chosen in the same section (**Detect** or the relay's own answer selects it).
-3. **1. OBS browser source:** in OBS add a Browser Source with the URL shown there (it holds only the ID). Do not tick "Shutdown source when not visible".
+3. **1. OBS addresses:** in OBS add a Browser Source with an address shown there (it holds only an ID). With SimpleVoice OBS there is a **global** address (all platforms) and one per platform (Rumble, YouTube, Twitch, Kick); with VoiceStudio there is one address. *Refresh* asks the relay again; the last list is kept. *New ID* asks the relay for a new address (the old one stops working; paste the new one into OBS again). Do not tick "Shutdown source when not visible".
 4. **2. Commands and voices:** **Load voices**, add a command (up to 8 characters, the `!` is added for you) and pick a voice. **Test** plays a sample in OBS. After switching program, load the voices again. Each program keeps its own commands and voices.
 5. **Save**, open your chat (open tabs are picked up automatically) and use the popup's **Send test**.
 
@@ -45,9 +49,9 @@ The relay and SimpleVoice OBS are separate: the standalone relay serves VoiceStu
 
 ## Who may use a voice or a soundbite
 
-Each voice and each soundbite has a **level**: everyone, subscribers, Rumble supporter (gray whale), supporter+ (yellow), supporter++ (blue), moderators, admins or only the channel owner. Reaching a level also reaches every level below. Whale levels are sitewide: they show what a person gave to Rumble in total.
+Each voice and each soundbite has a **level**: everyone, subscribers, Rumble supporters (any whale: gray, yellow or blue), moderators, admins or only the channel owner. Reaching a level also reaches every level below. The supporter level is sitewide: it shows what a person gave to Rumble in total. (Voices saved with the old yellow or blue levels now read "supporters".)
 
-Levels are checked on **Rumble only**; on other platforms anything above "everyone" is refused. The chat page's badges are used first. For the sure answer (subscriber list, channel owner) add your **Rumble Live Stream API key** in section 3 (*Save and test key*), strongly recommended: it also lets the extension read the chat from Rumble itself. The key stays in this browser and is never exported. If a command is not read, the popup says why.
+Levels above "everyone" are checked on Rumble, YouTube, Twitch and Kick. The chat page's badges are used first. If they are not enough, the extension asks the relay (signed call), which knows more than the page does: on **Rumble** and **Twitch** whether a name is a subscriber or the channel's owner (connect the platform in the relay: SimpleVoice OBS has a page per platform, the standalone relay has its settings page); on **YouTube** and **Kick** only whether a name is the channel's owner (neither platform offers a public list of members or subscribers). Everything else stays "everyone". The keys and logins stay in the relay; this extension has no key box and never sees a key. (Versions before 0.4.0 kept the Rumble key in the browser and read the chat from Rumble's API every 0.75 seconds; that is gone, the chat is always read from the chat page.) If a command is not read, the popup says why.
 
 ## Soundbites (SimpleVoice OBS)
 
@@ -70,14 +74,14 @@ Section 4. Every chat line is read, not only commands; lines starting with `!` s
 
 ## Backup
 
-Chrome keeps the settings together with the extension: deleting the folder loses them. **Settings -> 7** exports everything (commands, voices, options, addresses and the OBS ID) to one file and imports it again; the OBS URL keeps working. The pairing secret and the Rumble key are never exported. Keep the file private.
+Chrome keeps the settings together with the extension: deleting the folder loses them. **Settings -> 7** exports everything (commands, voices, options, addresses and the OBS ID) to one file and imports it again. The pairing secret is never exported. The relays have their own backup (SimpleVoice OBS: page *Backup & restore*; the standalone relay: its settings page). Keep the file private.
 
 ## Privacy
 
 - Chat, commands and settings go only to your relay, VoiceStudio or SimpleVoice OBS, never to a server of mine.
 - **Update check:** at most once a day the extension asks `api.github.com` which release is newest (a public page; GitHub sees your IP address). Switch it off in Settings -> 6.
 - Only messages starting with `!` (or holding a soundbite emote) are looked at, unless *Read all chat* is on.
-- Access: the four chat sites and `127.0.0.1` / `localhost`. A relay on another computer is contacted only after you allow that address. The Rumble key goes only to Rumble's own API; the pairing secret only to your relay.
+- Access: the four chat sites and `127.0.0.1` / `localhost`. A relay on another computer is contacted only after you allow that address. The pairing secret goes only to your relay.
 
 ## Troubleshooting
 
@@ -85,12 +89,16 @@ Chrome keeps the settings together with the extension: deleting the folder loses
 - **Relay "not reachable":** the address in Settings must match the relay's port (default 8787).
 - **Voices missing with SimpleVoice OBS:** the list depends on the running engine (own voices: graphics card engine; built-in voices: processor engine). Click *Load voices* again.
 - **Chat "not detected":** open your chat page; if it is open already, refresh it (F5).
-- **Silence in OBS:** the Browser Source must show "connected" (popup: OBS page).
+- **Silence in OBS:** the Browser Source must be connected: in the popup the address button of the global address shows a green chain (crossed chain: no OBS page is connected to that address).
 - **A chat site changed its layout:** open an [issue](https://github.com/eikira/VoiceStudio-SimpleVoice-OBS-Connector/issues) and say which site.
 
 ## Develop
 
-Plain JavaScript, no build step, no libraries. Load the `extension/` folder with *Load unpacked*. Tests: `node --test tests/*.test.js` (Node 18+, no installs). Packages: `sh package.sh`. Details for contributors and AI assistants: [AGENTS.md](AGENTS.md).
+Plain JavaScript, no build step, no libraries. Load the `extension/` folder with *Load unpacked*. Tests: `node --test tests/*.test.js` (Node 18+, no installs). Packages: `sh package.sh` (needs `zip` or 7-Zip). Details for contributors and AI assistants: [AGENTS.md](AGENTS.md).
+
+### Build on GitHub (Actions)
+
+Under *Actions* in the repository there are three workflows, `Build Extension for Linux`, `... for macOS` and `... for Windows`. **None of them starts by itself** (no push, tag or upload starts anything); open one in the left list, press *Run workflow* and choose. Each builds that system's download from the source in the repository and attaches the zip to the run (*Artifacts*). When the build is done, a **draft** release `v<version>` appears on the *Releases* page (or is filled, if one exists) with the matching entry of `CHANGELOG.md` as its description and the zip attached; nothing is published until you press *Publish release*. Start the three one after another, not at the same moment, when you want all of them in one draft. The tests (those that need no relay) run in the Linux workflow (tick box). The Chrome and Firefox zips are the same on every system; the three workflows exist so you can start whichever you like. These workflows were written without being able to run them on GitHub; if one fails, the log of the failed step says why.
 
 ## Support the project
 

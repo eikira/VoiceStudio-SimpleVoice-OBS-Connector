@@ -15,7 +15,7 @@ vf=$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' manifests/firefox.json | head -1
 cmp -s manifests/chrome.json extension/manifest.json || { echo "extension/manifest.json must equal manifests/chrome.json"; exit 1; }
 mkdir -p dist
 for b in chrome firefox; do
-  B=$(echo "$b" | sed 's/^./\U&/')
+  if [ "$b" = chrome ]; then B=Chrome; else B=Firefox; fi
   tmp=$(mktemp -d)
   if [ "$b" = chrome ]; then work="$tmp/$NAME"; else work="$tmp/files"; fi
   mkdir -p "$work"
@@ -23,8 +23,11 @@ for b in chrome firefox; do
   cp manifests/$b.json "$work/manifest.json"
   out="$PWD/dist/$NAME-$v-$B.zip"
   rm -f "$out"
-  if [ "$b" = chrome ]; then (cd "$tmp" && find "$NAME" -type f | LC_ALL=C sort | TZ=UTC zip -X -q "$out" -@)
-  else (cd "$work" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | TZ=UTC zip -X -q "$out" -@); fi
+  if [ "$b" = chrome ]; then base="$tmp"; (cd "$base" && find "$NAME" -type f | LC_ALL=C sort > "$tmp/list.txt")
+  else base="$work"; (cd "$base" && find . -type f | sed 's|^\./||' | LC_ALL=C sort > "$tmp/list.txt"); fi
+  # zip where there is one; 7-Zip (a Windows machine without zip) reads the same list of names
+  if command -v zip >/dev/null 2>&1; then (cd "$base" && TZ=UTC zip -X -q "$out" -@ < "$tmp/list.txt")
+  else (cd "$base" && 7z a -tzip -bso0 -bsp0 "$out" "@$tmp/list.txt"); fi
   rm -rf "$tmp"
   echo "$out"
 done

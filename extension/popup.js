@@ -3,7 +3,8 @@
   var S = window.VSShared;
   var $ = function (id) { return document.getElementById(id); };
   var cfg = null;
-  if ($('version')) $('version').textContent = chrome.runtime.getManifest().version;
+  var obsListeners = null; // OBS pages connected to the global address (VoiceStudio: from /status)
+  var urls = null;
 
   function paint(el, text, cls) {
     el.textContent = text;
@@ -46,12 +47,12 @@
         .then(function (d) {
           paint($('relay'), 'running', 'good');
           $('relayHint').hidden = true;
-          paint($('obs'), d.listeners > 0 ? 'connected' : 'not connected', d.listeners > 0 ? 'good' : 'muted');
+          obsListeners = d.listeners;
         })
         .catch(function (e) {
           paint($('relay'), e && e.unpaired ? 'not paired' : 'not running', 'bad');
           $('relayHint').hidden = true; // the red box above already says it
-          paint($('obs'), '-', 'muted');
+          obsListeners = null;
         })
         .then(function () { clearTimeout(timer); });
     });
@@ -59,17 +60,6 @@
       var n = ((res.soundbites && res.soundbites.names) || []).length;
       var e = Object.keys(res.rumbleEmotes || {}).length;
       $('sbinfo').textContent = n + ' clip' + (n === 1 ? '' : 's') + (e ? ', ' + e + ' Rumble emote' + (e === 1 ? '' : 's') + ' known' : '');
-    });
-    chrome.storage.session.get('rumbleApi').then(function (res) {
-      var st = res.rumbleApi;
-      chrome.storage.local.get(['config', 'soundbites']).then(function (c) {
-        var hasKey = !!(c.config && c.config.rumbleKey);
-        var hasClips = !!(c.soundbites && c.soundbites.names && c.soundbites.names.length);
-        // Soundbites work best with the key, so the line stays visible (with a hint) while there are clips and no key.
-        $('rapiLine').hidden = !hasKey && !hasClips;
-        $('rapi').textContent = !hasKey ? 'no key: strongly recommended (Settings)'
-          : !st || Date.now() - st.at > 120000 ? 'waiting for a Rumble chat' : st.text;
-      });
     });
     chrome.storage.session.get('stats').then(function (res) {
       var st = res.stats || {};
@@ -134,10 +124,51 @@
     });
   });
   $('settings').addEventListener('click', function () { chrome.runtime.openOptionsPage(); window.close(); });
-  $('copy').addEventListener('click', function () {
-    if (!cfg || !cfg.overlayId) { paint($('msg'), 'Open Settings first.', 'status bad'); return; }
-    navigator.clipboard.writeText(S.overlayUrl(cfg)).then(function () { paint($('msg'), 'URL copied.', 'status good'); });
+  // ---- the five OBS address buttons: copy the address; a small chain shows whether an OBS page is connected ----
+  var CHAIN_ON = '<svg viewBox="0 0 16 16" fill="none" stroke="#2e9e4f" stroke-width="2" stroke-linecap="round"><rect x="1.5" y="5.5" width="8" height="5" rx="2.5"/><rect x="6.5" y="5.5" width="8" height="5" rx="2.5"/></svg>';
+  var CHAIN_OFF = '<svg viewBox="0 0 16 16" fill="none" stroke="#c0392b" stroke-width="2" stroke-linecap="round"><rect x="0.8" y="5.5" width="6" height="5" rx="2.5"/><rect x="9.2" y="5.5" width="6" height="5" rx="2.5"/><path d="M3 14 13 2"/></svg>';
+  var WHICH = ['global', 'rumble', 'youtube', 'twitch', 'kick'];
+
+  function urlOf(which) {
+    if (!urls) return null;
+    return which === 'global' ? urls.global : (urls.platforms || {})[which] || null;
+  }
+
+  function paintUrls() {
+    var sv = cfg && S.isSimpleVoice(cfg);
+    WHICH.forEach(function (w) {
+      var b = document.querySelector('.urlBtn[data-which="' + w + '"]');
+      var chain = b.querySelector('.chain');
+      var u = urlOf(w);
+      var connected = u && typeof u.connected === 'number' ? u.connected : (w === 'global' ? obsListeners : null);
+      b.disabled = !u || !u.url;
+      if (w !== 'global' && !sv) b.title = 'Needs SimpleVoice OBS (the relay of VoiceStudio has one address)';
+      chain.hidden = connected === null || connected === undefined;
+      if (!chain.hidden) { chain.innerHTML = connected > 0 ? CHAIN_ON : CHAIN_OFF; b.setAttribute('aria-label', (w) + (connected > 0 ? ': OBS page connected' : ': no OBS page connected')); }
+    });
+  }
+
+  function refreshUrls(force) {
+    chrome.runtime.sendMessage({ type: 'obsurls', force: !!force }, function (res) {
+      void chrome.runtime.lastError;
+      if (res && res.urls) urls = res.urls;
+      if (res && !res.ok && res.urls) { // cached list: the addresses can still be copied, the chains say "not connected" only when known
+        urls = JSON.parse(JSON.stringify(res.urls));
+        urls.global.connected = null;
+        Object.keys(urls.platforms || {}).forEach(function (k) { urls.platforms[k].connected = null; });
+      }
+      paintUrls();
+    });
+  }
+
+  WHICH.forEach(function (w) {
+    document.querySelector('.urlBtn[data-which="' + w + '"]').addEventListener('click', function () {
+      var u = urlOf(w);
+      if (!u || !u.url) { paint($('msg'), 'Open Settings first.', 'status bad'); return; }
+      navigator.clipboard.writeText(u.url).then(function () { paint($('msg'), (w === 'global' ? 'Global' : w.charAt(0).toUpperCase() + w.slice(1)) + ' address copied.', 'status good'); });
+    });
   });
+
   $('test').addEventListener('click', function () {
     paint($('msg'), 'Sending...', 'status muted');
     chrome.runtime.sendMessage({ type: 'test' }, function (res) {
@@ -163,7 +194,9 @@
 
   $('version').textContent = chrome.runtime.getManifest().version;
   gateCheck(true);
+  refreshUrls(true);
   refresh();
   refreshChat();
-  setInterval(function () { refresh(); refreshChat(); gateCheck(false); }, 3000);
+  setInterval(function () { refresh(); refreshChat(); gateCheck(false); paintUrls(); }, 3000);
+  setInterval(function () { refreshUrls(false); }, 6000);
 })();

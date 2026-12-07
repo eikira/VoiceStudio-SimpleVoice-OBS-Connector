@@ -37,8 +37,7 @@
     allCooldownSec: 10,      // one line per chatter in this time
     maxQueue: 5,             // how many chat lines may wait in OBS; the oldest waiting one is dropped
     ignoredNames: 'Nightbot\nStreamElements\nStreamlabs\nMoobot\nFossabot\nWizebot',
-    blockedWords: '',
-    rumbleKey: '' // Rumble Live Stream API key: the sure check for permission levels (never exported, never sent to the relay)
+    blockedWords: ''
   };
 
   // VoiceStudio's voice list also holds 13 fixed names (alloy, ash, nova ...) that are not voices: each one only
@@ -319,7 +318,7 @@
   // Turns anything (an old saved config, or the content of an imported file) into a clean config.
   // Unknown keys are dropped, wrong values fall back to the defaults. `keepId` is used when the
   // input has no valid OBS ID. Returns { config, warnings }.
-  function sanitizeConfig(raw, keepId, keepKey) {
+  function sanitizeConfig(raw, keepId) {
     var warnings = [];
     raw = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     var out = {};
@@ -340,8 +339,6 @@
     out.maxChars = clampInt(raw.maxChars, 10, 2000, DEFAULTS.maxChars);
     out.cooldownSec = clampInt(raw.cooldownSec, 0, 3600, DEFAULTS.cooldownSec);
     out.updateCheck = typeof raw.updateCheck === 'boolean' ? raw.updateCheck : DEFAULTS.updateCheck;
-    // The Rumble key is a secret: a file never carries it, an import keeps this browser's own key.
-    out.rumbleKey = cleanRumbleKey(keepKey !== undefined ? keepKey : raw.rumbleKey);
     // The program in use comes from the flat fields (what files and settings made before two setups existed have).
     Object.assign(out, sanitizeProfile(raw, warnings, ''));
     // The other program: its own saved setup, or empty.
@@ -356,7 +353,6 @@
   // The file content for "Export settings".
   function buildExport(cfg, extensionVersion) {
     var clean = sanitizeConfig(cfg, cfg && cfg.overlayId).config;
-    delete clean.rumbleKey; // a secret: it is never exported
     return {
       app: EXPORT_APP,
       kind: 'settings',
@@ -368,7 +364,7 @@
   }
 
   // Reads the text of a chosen file. Returns { ok:true, config, warnings } or { ok:false, error }.
-  function parseImport(text, keepId, keepKey) {
+  function parseImport(text, keepId) {
     if (typeof text !== 'string' || text.length > MAX_IMPORT_BYTES) return { ok: false, error: 'The file is too big to be a settings file.' };
     var doc;
     try { doc = JSON.parse(text); } catch (e) { return { ok: false, error: 'This is not a settings file (it could not be read).' }; }
@@ -378,7 +374,7 @@
     if (typeof doc.format !== 'number' || doc.format > EXPORT_FORMAT) {
       return { ok: false, error: 'This file was made by a newer version of the extension. Update the extension first.' };
     }
-    var r = sanitizeConfig(doc.settings, keepId, keepKey === undefined ? '' : keepKey);
+    var r = sanitizeConfig(doc.settings, keepId);
     return { ok: true, config: r.config, warnings: r.warnings };
   }
 
@@ -386,6 +382,7 @@
   var ALL_MODES = ['fixed', 'random', 'perChatter'];
   // The relay must be new enough: protocol 4 (signed calls, /info names the program) and at least this version.
   var RELAY_MIN_PROTOCOL = 4;
+  var RELAY_ALERTS_PROTOCOL = 5; // the signed role check and the OBS address calls
   var RELAY_MIN_VERSIONS = { voicestudio: '0.1.5', simplevoice: '1.1.0' };
   var URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|tv|co|me|ly|xyz|de|ch|uk|us|ru|fm|app|dev|gl|link|cc)\b(?:\/\S*)?/i;
   var EMOJI_RE = /[\p{Extended_Pictographic}\uFE0F\u200D\u20E3\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u{E0020}-\u{E007F}]/gu;
@@ -492,7 +489,7 @@
     if (!info || typeof info.protocol !== 'number' || info.protocol < RELAY_MIN_PROTOCOL || !kind) return { ok: false, reason: 'old', version: version, kind: kind };
     if (!parseVersion(version) || newerThan(RELAY_MIN_VERSIONS[kind], version)) return { ok: false, reason: 'old', version: version, kind: kind };
     if (kind !== engine) return { ok: false, reason: 'other', version: version, kind: kind };
-    return { ok: true, reason: '', version: version, kind: kind };
+    return { ok: true, reason: '', version: version, kind: kind, protocol: info.protocol };
   }
 
   // The short version for the popup: one sentence. The long one stays in the settings.
@@ -611,64 +608,27 @@
     return statusCode === 200 ? 'ready' : 'down';
   }
 
-  // ---- Rumble Live Stream API ---------------------------------------------------------------------
-  // The subscriber list and the channel's own account name (the owner), for the permission levels. Needs the
-  // user's own API key.
-  var RUMBLE_API = 'https://rumble.com/-livestream-api/get-data';
-  var MAX_SUBSCRIBERS = 20000;
-
+  // ---- roles checked by the relay ---------------------------------------------------------------
+  // The relay can check, with the Rumble Live Stream API, whether a chat name is a subscriber or the channel's
+  // own account (POST /v1/roles/check, signed). The extension never has the API key. The answer is
+  // { known, subscriber, owner }; this turns it into the group chatterRank() understands.
   function nameKey(user) { return String(user || '').trim().replace(/^@/, '').toLowerCase(); }
 
-  // The Rumble key, from what the user pasted: the bare key or the whole address with ?key=...
-  // Returns '' when it does not look like a key.
-  function cleanRumbleKey(text) {
-    var t = String(text || '').trim();
-    var m = /[?&]key=([^&\s#]+)/.exec(t);
-    if (m) { try { t = decodeURIComponent(m[1]); } catch (e) { t = m[1]; } }
-    return /^[^\s&"'<>?#]{8,300}$/.test(t) ? t : '';
-  }
-
-  // Reads the answer of the API. Only the subscriber names and the channel's own account name are kept:
-  // the answer also holds the stream key and more, which must not be stored.
-  // Returns { ok, names, admin, listed, total, error }.
-  function parseRumbleAnswer(data) {
-    var bad = function (e) { return { ok: false, names: [], admin: '', listed: 0, total: 0, error: e }; };
-    if (!data || typeof data !== 'object') return bad('Rumble gave no usable answer.');
-    var subs = data.subscribers;
-    if (!subs || typeof subs !== 'object') return bad('The answer from Rumble has no subscriber data. Is this the right key?');
-    var total = Number(subs.num_subscribers) || 0;
-    var list = subs.recent_subscribers;
-    if (!Array.isArray(list)) {
-      if (total > 0) return bad('The answer from Rumble lists no subscribers although it counts ' + total + '.');
-      list = [];
-    }
-    var seen = {}, names = [];
-    list.forEach(function (e) {
-      if (!e || typeof e !== 'object') return;
-      var k = nameKey(e.username || e.user);
-      if (k && !seen[k] && names.length < MAX_SUBSCRIBERS) { seen[k] = true; names.push(k); }
-    });
-    return { ok: true, names: names, admin: nameKey(data.username), listed: names.length, total: Math.max(total, names.length), error: '' };
-  }
-
-  // Which group is this account in? 'admin' (the channel's own account), 'subscriber' or ''.
-  function rumbleGroup(parsed, user) {
-    var u = nameKey(user);
-    if (!u || !parsed || !parsed.ok) return '';
-    if (parsed.admin && parsed.admin === u) return 'admin';
-    return parsed.names.indexOf(u) !== -1 ? 'subscriber' : '';
+  function roleGroup(answer) {
+    if (!answer || answer.known !== true) return '';
+    if (answer.owner === true) return 'admin';
+    return answer.subscriber === true ? 'subscriber' : '';
   }
 
   // ---- permission levels: who may use a voice or a soundbite --------------------------------------
   // A ladder: someone who reaches a level also reaches every level below it. 'subs' keeps the name it had
-  // when it was the only restriction. The whale levels are sitewide on Rumble (what the person gave to Rumble
-  // in total, not to this channel). Admin is also Rumble's own staff; the channel owner is found by name.
+  // when it was the only restriction. 'supporter' covers every Rumble whale rank (gray, yellow, blue): it is sitewide
+  // (what the person gave to Rumble in total, not to this channel). Admin is also Rumble's own staff; the channel
+  // owner is found by name.
   var LEVELS = [
     { id: 'everyone', label: 'Everyone' },
     { id: 'subs', label: 'Subscribers and above' },
-    { id: 'supporter', label: 'Rumble supporter, gray whale and above (sitewide)' },
-    { id: 'supporter-plus', label: 'Rumble supporter+, yellow whale and above (sitewide)' },
-    { id: 'supporter-plus-plus', label: 'Rumble supporter++, blue whale and above (sitewide)' },
+    { id: 'supporter', label: 'Rumble supporters and above (any whale, sitewide)' },
     { id: 'moderator', label: 'Moderators and above' },
     { id: 'admin', label: 'Admins and above' },
     { id: 'owner', label: 'Only the channel owner' }
@@ -677,7 +637,11 @@
     for (var i = 0; i < LEVELS.length; i++) if (LEVELS[i].id === id) return i;
     return 0;
   }
-  function normalizeLevel(v) { return LEVELS[levelRank(v)].id === v ? v : 'everyone'; }
+  // the two old whale levels (yellow, blue) became one: a saved voice or soundbite with them now says 'supporter'
+  function normalizeLevel(v) {
+    if (v === 'supporter-plus' || v === 'supporter-plus-plus') return 'supporter';
+    return LEVELS[levelRank(v)].id === v ? v : 'everyone';
+  }
   function levelName(id) { return LEVELS[levelRank(id)].label; }
   // The pairing code from the SimpleVoice OBS panel: SVOBS1-<base64url JSON {a: address, s: secret}>-<4 check characters>.
   // Returns {address, secret} or null; a plain secret is not a code.
@@ -708,11 +672,9 @@
     var best = 0;
     (badges || []).forEach(function (b) {
       var t = String(b).toLowerCase(), r = 0;
-      if (t.indexOf('admin') !== -1) r = 6;
-      else if (t.indexOf('moderator') !== -1) r = 5;
+      if (t.indexOf('admin') !== -1) r = 4;
+      else if (t.indexOf('moderator') !== -1) r = 3;
       else if (t.indexOf('locals') !== -1) r = 1; // a Locals supporter counts as a Sub (checked before the supporter words below)
-      else if (t.indexOf('whale') !== -1 && t.indexOf('blue') !== -1 || t.indexOf('supporter++') !== -1) r = 4;
-      else if (t.indexOf('whale') !== -1 && t.indexOf('yellow') !== -1 || t.indexOf('supporter+') !== -1) r = 3;
       else if (t.indexOf('whale') !== -1 || t.indexOf('supporter') !== -1) r = 2;
       else if (t.indexOf('subscriber') !== -1 || t === 'sub' || t.indexOf('recurring_subscription') !== -1) r = 1;
       if (r > best) best = r;
@@ -721,7 +683,7 @@
   }
   // The highest level found, from the badges and from Rumble's lists ('admin' there is the channel's own account).
   function chatterRank(badges, group) {
-    return Math.max(badgeLevel(badges), group === 'admin' ? 7 : group === 'subscriber' ? 1 : 0);
+    return Math.max(badgeLevel(badges), group === 'admin' ? 5 : group === 'subscriber' ? 1 : 0);
   }
   function levelAllows(need, rank) { return rank >= levelRank(need); }
   // Soundbite levels by lower-case name: the old "subscribers only" list plus the per-clip levels.
@@ -948,46 +910,9 @@
       .replace(/[ \t]{2,}/g, ' ').trim();
   }
 
-  // ---- Rumble chat from the Live Stream API -------------------------------------------------
-  // The API lists the last chat messages of each live stream (newest first) with the badges of the
-  // writer and the emotes already written as :name:. The state remembers how often each message was
-  // seen, so two identical messages in the same second are both counted, and a message is never
-  // handed out twice. The first call only learns what is there. A message older than 20 seconds
-  // (by Rumble's own clock) is never handed out. Returns the new messages, oldest first.
-  var RUMBLE_MAX_AGE = 20;
-  function rumbleNewMessages(state, data) {
-    var list = [];
-    var nowSec = data && Number(data.now) > 0 ? Number(data.now) : Math.floor(Date.now() / 1000);
-    ((data && Array.isArray(data.livestreams)) ? data.livestreams : []).forEach(function (ls) {
-      var msgs = ls && ls.chat && Array.isArray(ls.chat.recent_messages) ? ls.chat.recent_messages : [];
-      for (var i = msgs.length - 1; i >= 0; i--) {
-        var m = msgs[i];
-        if (!m || typeof m !== 'object') continue;
-        var text = typeof m.text === 'string' ? m.text : '';
-        var at = Date.parse(m.created_on);
-        list.push({
-          base: [ls.id, m.username, m.created_on, text].join('|'),
-          user: String(m.username || ''), text: text, badges: Array.isArray(m.badges) ? m.badges.map(String) : [],
-          createdMs: isFinite(at) ? at : 0,
-          age: isFinite(at) ? nowSec - Math.floor(at / 1000) : 0
-        });
-      }
-    });
-    var counts = {};
-    list.forEach(function (m) { counts[m.base] = (counts[m.base] || 0) + 1; });
-    var out = [], used = {};
-    list.forEach(function (m) {
-      used[m.base] = (used[m.base] || 0) + 1;
-      var before = state.seen[m.base] || 0;
-      if (used[m.base] > before && state.primed && m.age <= RUMBLE_MAX_AGE && m.text.trim()) out.push(m);
-    });
-    state.seen = counts;
-    state.primed = true;
-    return out;
-  }
   // ---- Debug timing (test build): turns the saved steps into text to copy ----
   var DBG_LABELS = {
-    ra: 'Rumble API first listed the message', cs: 'chat page saw the message', cw: 'chat page timer fired (after its wait)',
+    cs: 'chat page saw the message', cw: 'chat page timer fired (after its wait)',
     ba: 'background script got the message', bh: 'handling started (after any message before it)', bc: 'settings read',
     bl: 'level check done', bq: 'spam limit done', bm: 'permission for the command done', bn: 'emote list done',
     br: 'relay check done', bs: 'sent to the relay', rs: 'relay received it', rb: 'relay passed it to OBS',
@@ -997,7 +922,7 @@
     be: 'extension finished the message'
   };
   var DBG_ORDER = Object.keys(DBG_LABELS);
-  var DBG_SKIP = { sw: 1, rc: 1, rn: 1, hv: 1 };
+  var DBG_SKIP = { sw: 1, hv: 1 };
   function dbgClock(ms) {
     var d = new Date(ms);
     function p(n, w) { n = String(n); while (n.length < w) n = '0' + n; return n; }
@@ -1040,7 +965,6 @@
       if (r.t.hv === 1) out.push('   the chat tab was in the background (the browser slows its timers)');
       if (r.t.er) out.push('   OBS reported an error for this message');
       if (r.t.sw && r.t.bh) out.push('   background script ran ' + (r.t.bh - r.t.sw) + ' ms before handling this' + (r.t.bh - r.t.sw < 2000 ? ' (just started)' : ''));
-      if (r.t.rc && r.t.ra) out.push('   Rumble API: message created ' + (r.t.ra - r.t.rc) + ' ms before the answer arrived (Rumble clock, 1 s steps)');
       out.push('');
     });
     return out.join('\n');
@@ -1052,14 +976,10 @@
     emoteTokens: emoteTokens,
     unknownEmotes: unknownEmotes,
     dropEmotes: dropEmotes,
-    rumbleNewMessages: rumbleNewMessages,
     soundbiteOnly: soundbiteOnly,
     realVoices: realVoices,
-    RUMBLE_API: RUMBLE_API,
+    roleGroup: roleGroup,
     nameKey: nameKey,
-    cleanRumbleKey: cleanRumbleKey,
-    parseRumbleAnswer: parseRumbleAnswer,
-    rumbleGroup: rumbleGroup,
     LEVELS: LEVELS,
     levelRank: levelRank,
     normalizeLevel: normalizeLevel,
@@ -1087,6 +1007,7 @@
     relayPage: relayPage,
     SIMPLEVOICE_RELEASES_PAGE: SIMPLEVOICE_RELEASES_PAGE,
     RELAY_MIN_PROTOCOL: RELAY_MIN_PROTOCOL,
+    RELAY_ALERTS_PROTOCOL: RELAY_ALERTS_PROTOCOL,
     RELAY_MIN_VERSIONS: RELAY_MIN_VERSIONS,
     signedHeader: signedHeader,
     relayFetch: relayFetch,

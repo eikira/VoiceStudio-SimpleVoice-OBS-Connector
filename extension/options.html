@@ -3,18 +3,36 @@
 <head>
 <meta charset="utf-8">
 <title>VoiceStudio+SimpleVoice OBS Connector - Settings</title>
+<script src="lib/theme.js"></script>
+<script src="lib/keepsel.js"></script>
 <link rel="stylesheet" href="ui.css">
 </head>
 <body>
+<div class="layout">
+<nav class="side" id="side" aria-label="Sections">
+  <div class="brand"><b>VoiceStudio+SimpleVoice OBS Connector</b><small>Version <span id="version"></span></small></div>
+  <a class="nav" href="#pairing" data-page="pairing">Pairing</a>
+  <div class="grp">Settings</div>
+  <a class="nav" href="#obsurls" data-page="obsurls">1. OBS addresses</a>
+  <a class="nav" href="#commands" data-page="commands">2. Commands and voices</a>
+  <a class="nav" href="#soundbites" data-page="soundbites">3. Soundbites</a>
+  <a class="nav" href="#readall" data-page="readall">4. Read all chat</a>
+  <a class="nav" href="#behavior" data-page="behavior">5. Behavior</a>
+  <a class="nav" href="#updates" data-page="updates">6. Updates</a>
+  <a class="nav" href="#backup" data-page="backup">7. Backup</a>
+  <a class="nav" href="#debug" data-page="debug">Debug timing</a>
+  <div class="spacer"></div>
+  <button type="button" id="theme"></button>
+</nav>
 <main>
-  <h1>VoiceStudio+SimpleVoice OBS Connector <span class="muted" style="font-size:13px;font-weight:400">Version <span id="version"></span></span></h1>
-  <p class="sub">Chat commands like <b>!voice hello</b> are read aloud with the voice you link to that command, made by <b>VoiceStudio</b> or by <b>SimpleVoice OBS</b> (you choose in the pairing section).</p>
-
   <div class="gate" id="gate" hidden><span id="gateText"></span> <a id="gateLink" href="#" target="_blank" rel="noopener">Download the relay</a></div>
 
-  <section id="pairing">
-    <h2>Pairing with Speechrelay</h2>
-    <p class="note" style="margin-top:0">The <b>Speechrelay</b> is the small program that plays your voices in OBS: the <b>VoiceStudio OBS Connector Relay</b> (for VoiceStudio) or <b>SimpleVoice OBS</b>. Pair this extension with it once. Everything below stays locked until the relay accepts the secret.</p>
+<section class="page" id="pairing" hidden>
+  <div class="head"><div><h1>Pairing with Speechrelay</h1><p>Chat commands like <b>!voice hello</b> are read aloud with the voice you link to that command, made by <b>VoiceStudio</b> or by <b>SimpleVoice OBS</b> (you choose which below).</p></div></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="relay">Relay and secret</a><a href="#" role="tab" data-tab="engine">Speech program</a></div>
+  <div class="pane " data-pane="relay">
+
+        <p class="note" style="margin-top:0">The <b>Speechrelay</b> is the small program that plays your voices in OBS: the <b>VoiceStudio OBS Connector Relay</b> (for VoiceStudio) or <b>SimpleVoice OBS</b>. Pair this extension with it once. Everything below stays locked until the relay accepts the secret.</p>
     <label for="relayUrl">Relay address</label>
     <input type="text" id="relayUrl" placeholder="http://127.0.0.1:8787">
     <div class="plainLines"><div>Default is this PC on port 8787. A pairing code sets the address for you.</div><div class="vsOnly"><a href="https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest" target="_blank" rel="noopener">Download the relay</a> (Windows, macOS, Linux).</div><div class="svOnly"><a href="https://github.com/eikira/SimpleVoice-OBS/releases/latest" target="_blank" rel="noopener">Download SimpleVoice OBS</a> (Windows, macOS, Linux).</div></div>
@@ -24,6 +42,8 @@
     <details class="info"><summary>Info</summary><div class="lines"><div>The relay makes the secret and shows it. This extension can never read or reset it.</div><div>A pairing code holds the secret and the relay address: paste it and click Connect.</div><div>A plain secret only saves the secret; the address stays what is typed above.</div><div>Everything this extension asks of the relay needs the secret. The OBS Browser Source URL does not: it only holds your ID.</div><div>The secret stays in this browser, is not exported, and is sent only to the relay address above.</div><div>If you make a new secret on the relay, paste the new one here. Forget secret removes only the secret; the address and all other settings stay.</div></div></details>
     <div class="status" id="pairStatus"></div>
 
+  </div>
+  <div class="pane " hidden data-pane="engine">
     <label for="engine">Which program makes the speech?</label>
     <div class="row-line">
       <select id="engine" style="flex:1">
@@ -39,27 +59,33 @@
     <div class="status muted" id="relayListening"></div>
     <div class="toolbar"><button class="small" id="checkRelay">Check now</button> <button class="small vsOnly" id="openRelayFolder" title="Opens the folder the relay program runs from (it must be running).">Open relay folder</button></div>
     <div class="status" id="relayFolderStatus"></div>
-  </section>
+  </div>
+</section>
 
-  <fieldset id="lockBox" class="lockBox" disabled>
-  <section>
-    <label class="inline"><input type="checkbox" id="enabled"> Extension enabled</label>
-  </section>
+<fieldset id="lockBox" class="lockBox" disabled>
+<section class="page" id="obsurls" hidden>
+  <div class="head"><div><h1>1. OBS addresses</h1></div></div>
+  <div class="pane " data-pane="all">
 
-  <section>
-    <h2>1. OBS browser source</h2>
-    <label for="obsUrl">Your OBS Browser Source URL</label>
-    <div class="row-line">
-      <input type="text" id="obsUrl" readonly>
-      <button id="copyUrl">Copy</button>
-      <button id="newId" title="Creates a new unique ID. The OBS URL will change.">New ID</button>
+        <p class="note" style="margin-top:0">In OBS: Sources &rarr; + &rarr; Browser &rarr; paste an address. Use the <b>global</b> address for all platforms together, or one <b>platform</b> address per platform (SimpleVoice OBS only).</p>
+    <div class="urlLines">
+      <div class="urlLine" data-which="global"><span class="urlName"><img src="icons/url-global.webp" alt="" style="height:24px;width:auto"> Global (all platforms)</span><input type="text" readonly aria-label="Global (all platforms) address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new address. The old one stops working.">New ID</button><span class="uconn"></span></div>
+      <div class="urlLine" data-which="rumble"><span class="urlName"><img src="icons/url-rumble.webp" alt="" style="height:24px;width:auto"> Rumble</span><input type="text" readonly aria-label="Rumble address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new address. The old one stops working.">New ID</button><span class="uconn"></span></div>
+      <div class="urlLine" data-which="youtube"><span class="urlName"><img src="icons/url-youtube.webp" alt="" style="height:24px;width:auto"> YouTube</span><input type="text" readonly aria-label="YouTube address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new address. The old one stops working.">New ID</button><span class="uconn"></span></div>
+      <div class="urlLine" data-which="twitch"><span class="urlName"><img src="icons/url-twitch.webp" alt="" style="height:24px;width:auto"> Twitch</span><input type="text" readonly aria-label="Twitch address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new address. The old one stops working.">New ID</button><span class="uconn"></span></div>
+      <div class="urlLine" data-which="kick"><span class="urlName"><img src="icons/url-kick.webp" alt="" style="height:24px;width:auto"> Kick (not tested by the author)</span><input type="text" readonly aria-label="Kick (not tested by the author) address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new address. The old one stops working.">New ID</button><span class="uconn"></span></div>
     </div>
-    <details class="info"><summary>Info</summary><div class="lines"><div>In OBS: Sources &rarr; + &rarr; Browser &rarr; paste this URL.</div><div>No size needed; the page is invisible.</div><div>Tick "Control audio via OBS" if you want it on its own mixer track.</div><div>The URL holds only your ID, no secret.</div></div></details>
-  </section>
+    <div class="toolbar"><button class="small" id="refreshUrls">Refresh</button></div>
+    <div class="status" id="urlStatus"></div>
+    <details class="info"><summary>Info</summary><div class="lines"><div>No size needed; the page is invisible. Tick "Control audio via OBS" if you want it on its own mixer track.</div><div>The addresses hold only an ID, no secret.</div><div>The relay (SimpleVoice OBS) makes and keeps the addresses. The list shown here is the last one the extension got; <b>Refresh</b> asks again. A green chain means an OBS page is connected to that address.</div><div><b>New ID</b> makes a new address and the old one stops working: paste the new address into your OBS sources again.</div><div>VoiceStudio has one address only; the platform rows stay grey.</div></div></details>
+  </div>
+</section>
+<section class="page" id="commands" hidden>
+  <div class="head"><div><h1>2. Commands and voices</h1></div></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="cmds">Commands</a><a href="#" role="tab" data-tab="addvoice">Add a voice</a><a href="#" role="tab" class="svOnly " data-tab="loader">Chat address loader</a></div>
+  <div class="pane " data-pane="cmds">
 
-  <section>
-    <h2>2. Commands and voices</h2>
-    <p class="engNow">Showing the setup for <b class="engName">VoiceStudio</b>. Each program keeps its own.</p>
+        <p class="engNow">Showing the setup for <b class="engName">VoiceStudio</b>. Each program keeps its own.</p>
     <div class="vsOnly">
       <label>Default model</label>
       <div class="row-line">
@@ -82,44 +108,43 @@
     <p class="note">Test plays a sample in OBS.</p>
     <div class="status" id="voiceStatus"></div>
     <h3 style="margin:14px 0 4px;font-size:14px">Who may use a voice</h3>
-    <details class="info"><summary>Info</summary><div class="lines"><div>Each voice has a <b>level</b>: everyone, subscribers, Rumble supporters (gray, yellow or blue whale), moderators, admins or only the channel owner.</div><div>Someone who reaches a level also reaches every level below it.</div><div>This is checked on <b>Rumble only</b> (other platforms are refused for anything but "Everyone").</div><div>The whale levels are sitewide: they show what a person gave to Rumble in total, not to this channel. A Locals supporter counts as a Sub.</div><div>"Admin" is also Rumble's own staff; "channel owner" is the account of the stream.</div><div><b>Strongly recommended: add your Rumble Live Stream API key below.</b> With it the levels are sure (the subscriber list and the owner come from Rumble itself), and soundbites work reliably.</div></div></details>
-    <label for="rumbleKey">Rumble Live Stream API key (or the whole API address)</label>
-    <div class="row-line"><input type="password" id="rumbleKey" autocomplete="off" spellcheck="false"><button id="testKey">Save and test key</button></div>
-    <details class="info"><summary>Info</summary><div class="lines"><div>You find it on Rumble in your channel's live stream settings.</div><div>It stays in this browser: it is not exported, not sent to the relay, and only sent to rumble.com.</div><div>The chat itself is read from the chat page. The key only keeps the subscriber list and the channel owner up to date (checked again every 30 seconds). The name shown in the chat is never trusted on its own.</div><div>If a command is not read, the popup says why.</div></div></details>
-    <div class="status" id="keyStatus"></div>
-    <div class="svOnly">
+    <details class="info"><summary>Info</summary><div class="lines"><div>Each voice has a <b>level</b>: everyone, subscribers, Rumble supporters (gray, yellow or blue whale), moderators, admins or only the channel owner.</div><div>Someone who reaches a level also reaches every level below it.</div><div>This is checked on <b>Rumble only</b> (other platforms are refused for anything but "Everyone").</div><div>The supporter level is sitewide: they show what a person gave to Rumble in total, not to this channel. A Locals supporter counts as a Sub.</div><div>"Admin" is also Rumble's own staff; "channel owner" is the account of the stream.</div><div>The levels come from the badges the chat page shows. <b>As an extra check</b> the relay can ask Rumble itself (subscriber list and channel owner) when you connect the Rumble API on the relay's Rumble page. That is highly recommended for better functionality; the key stays in the relay and this extension never sees it.</div><div>If a command is not read, the popup says why.</div></div></details>
+  </div>
+  <div class="pane" hidden data-pane="addvoice">
+    
     <div class="status" id="vcInfo"></div>
-    <details id="vcBox" class="addbox"><summary>Add a voice (beta)</summary>
+    <div id="vcBox" class="addbox">
     <details class="info"><summary>Info</summary><div class="lines"><div>Send a recording of a voice to SimpleVoice OBS, even when it runs on another computer.</div><div>Only works when SimpleVoice OBS runs its <b>graphics card engine</b> (NVIDIA RTX, Intel Arc or Apple Silicon).</div><div>One clear speaker: <b>3 to 10 seconds</b> work best, up to 20 are accepted. At most 50 MB.</div><div>SimpleVoice OBS writes down the words; you check them, then save the voice.</div></div></details>
     <label for="vcFile">Recording</label>
-    <input type="file" id="vcFile" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.aac" data-secret>
+    <input type="file" id="vcFile" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.aac" data-secret data-svonly>
     <label for="vcName">Name of the voice</label>
-    <input type="text" id="vcName" maxlength="40" spellcheck="false" data-secret>
-    <div class="row-line" style="margin-top:8px"><button id="vcUpload" class="primary" data-secret>Send recording</button></div>
+    <input type="text" id="vcName" maxlength="40" spellcheck="false" data-secret data-svonly>
+    <div class="row-line" style="margin-top:8px"><button id="vcUpload" class="primary" data-secret data-svonly>Send recording</button></div>
     <div class="status" id="vcStatus"></div>
     <div id="vcReview" hidden>
       <label for="vcText">Words in the recording (check and correct them)</label>
       <textarea id="vcText"></textarea>
       <div class="row-line" style="margin-top:8px"><button id="vcSave" class="primary">Save voice</button><button id="vcDiscard">Discard</button></div>
     </div>
-    </details>
     </div>
-  </section>
+    
+  </div>
+  <div class="pane svOnly" hidden data-pane="loader">
 
-  <section id="loader" class="svOnly">
     <label for="chatUrl">Stream/Chat address Loader (optional)</label>
     <div class="row-line"><input type="text" id="chatUrl" placeholder="https://rumble.com/chat/popup/...  or  https://www.youtube.com/watch?v=..." spellcheck="false"><button id="loadEmotes">Load emotes</button><button id="openEmotes" title="Opens the address in a new tab and reads the emotes from it. Use this when the site shows a security check or refuses.">Open in a tab</button></div>
     <div class="plainLines">Loads what is needed for permission roles and emotes.</div>
     <details class="info"><summary>Info</summary><div class="lines"><div><b>Rumble and YouTube:</b> paste the <b>full address</b> of a stream (or of its chat popout) to list its emotes.</div><div><b>Rumble</b> shows the channel name and the subscriber-only emotes.</div><div><b>Twitch and Kick</b> give no emote list to a browser extension without a login, so type the emote name yourself in section 3.</div></div></details>
     <div class="status" id="emoteStatus"></div>
-  </section>
+  </div>
+</section>
+<section class="page" id="soundbites" hidden>
+  <div class="head"><div><h1>3. Soundbites</h1></div></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="add">Add a soundbite</a><a href="#" role="tab" data-tab="who">Who may use a soundbite</a><a href="#" role="tab" data-tab="spam">Spam protection</a></div>
+  <div class="plainLines" id="sbWhy" hidden>Soundbites are not available with VoiceStudio. They only exist in SimpleVoice OBS, which this setup does not use now.</div>
+  <fieldset id="sbSet">
+  <div class="pane" data-pane="add">
 
-  <section id="soundbites">
-    <h2>3. Soundbites</h2>
-    <div class="plainLines" id="sbWhy" hidden>Soundbites are not available with VoiceStudio. They only exist in SimpleVoice OBS, which this setup does not use now.</div>
-    <details id="sbBox" class="addbox"><summary>Soundbite settings</summary>
-    <fieldset id="sbSet">
-    <h3 style="margin:14px 0 4px;font-size:14px">Add a soundbite (beta)</h3>
     <details class="info"><summary>Info</summary><div class="lines"><div>Pick the emote, choose a sound and send it to SimpleVoice OBS, even when it runs on another computer.</div><div>Adding an emote that already is a soundbite replaces its sound.</div></div></details>
     <div id="emoteBox">
       <div id="emotePick" hidden>
@@ -136,24 +161,28 @@
       <div class="row-line" style="margin-top:8px"><label for="sbVol" style="margin:0">Volume</label><select id="sbVol" style="width:auto"><option value="0.5">Quiet</option><option value="1" selected>Normal</option><option value="1.5">Loud</option></select><button id="sbAdd" class="primary" data-secret>Add as soundbite</button></div>
             <div class="status" id="sbAddStatus"></div>
     </div>
-    <h3 style="margin:14px 0 4px;font-size:14px">Who may use a soundbite (beta)</h3>
-    <details class="info"><summary>Info</summary><div class="lines"><div>Give a soundbite a <b>level</b> (the same levels as for voices).</div><div>Others can still write the emote, but only that clip is skipped.</div><div>Needs SimpleVoice OBS.</div><div>The Rumble key in section 2 is strongly recommended.</div><div>Saved when you change it.</div></div></details>
+  </div>
+  <div class="pane" hidden data-pane="who">
+    <details class="info"><summary>Info</summary><div class="lines"><div>Give a soundbite a <b>level</b> (the same levels as for voices).</div><div>Others can still write the emote, but only that clip is skipped.</div><div>Needs SimpleVoice OBS.</div><div>The relay's Rumble API (its Rumble page) is highly recommended for sure checks.</div><div>Saved when you change it.</div></div></details>
     <div class="row-line"><button id="loadClips">Load soundbites from SimpleVoice OBS</button></div>
     <div id="clipList"></div>
     <div class="status" id="clipStatus"></div>
-    <h3 style="margin:14px 0 4px;font-size:14px">Spam protection</h3>
+  </div>
+  <div class="pane" hidden data-pane="spam">
     <div class="row-line"><label for="sbClip" style="margin:0">Same clip again after</label><input type="number" id="sbClip" min="0" max="3600" style="width:5em"> <span>seconds</span></div>
     <div class="row-line"><label for="sbGap" style="margin:0">A different clip after</label><input type="number" id="sbGap" min="0" max="3600" style="width:5em"> <span>seconds</span></div>
     <div class="plainLines">Changing these is not recommended: they protect your stream from spam. 0 turns a limit off.</div>
     <details class="info"><summary>Info</summary><div class="lines"><div>Same clip: counts for everybody together, not per chatter.</div><div>A different clip: the time that has to pass after any clip.</div><div>A clip that has to wait is skipped; the rest of the message stays.</div></div></details>
     <div class="status" id="limStatus"></div>
-        </fieldset>
-    </details>
-  </section>
+  </div>
+  </fieldset>
+</section>
+<section class="page" id="readall" hidden>
+  <div class="head"><div><h1>4. Read all chat (optional)</h1></div></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="voice">Which voice</a><a href="#" role="tab" data-tab="skip">What is skipped</a></div>
+  <div class="pane " data-pane="voice">
 
-  <section id="readall">
-    <h2>4. Read all chat (optional)</h2>
-    <p class="engNow">Showing the setup for <b class="engName">VoiceStudio</b>. Each program keeps its own.</p>
+        <p class="engNow">Showing the setup for <b class="engName">VoiceStudio</b>. Each program keeps its own.</p>
     <label class="inline"><input type="checkbox" id="readAll"> Read every chat line aloud, not only commands</label>
     <details class="info"><summary>Info</summary><div class="lines"><div>Lines starting with <b>!</b> are still commands.</div><div>Needs relay 0.1.5 or newer (SimpleVoice OBS 1.1.0 or newer).</div><div>Chat lines are read with the voice settings below; commands keep their own voices.</div></div></details>
     <details class="info vsOnly"><summary>Info</summary><div class="lines"><div>Only voices you saved in VoiceStudio are loaded here.</div><div>For more random voices, create them in VoiceStudio.</div></div></details>
@@ -180,6 +209,8 @@
       <label class="inline"><input type="checkbox" id="allSkipRepeatName"> Skip the name when the same chatter writes again right away</label>
     </div>
 
+  </div>
+  <div class="pane " hidden data-pane="skip">
     <label class="inline"><input type="checkbox" id="allIgnoreLinks"> Skip lines with links, and lines that are only emotes or emoji</label>
     <label class="inline"><input type="checkbox" id="allIgnoreBang"> Skip lines starting with ! that are not one of your commands</label>
     <label for="ignoredNames">Ignored names (one per line, bots and so on)</label>
@@ -191,11 +222,14 @@
       <div><label for="maxQueue">Max waiting chat lines</label><input type="number" id="maxQueue" min="1" max="100" step="1"><p class="note">When more are waiting, the oldest are dropped.</p></div>
     </div>
     <details class="info"><summary>Info</summary><div class="lines"><div>Everything typed in chat gets spoken on your stream: use blocked words, ignored names and a cooldown, and consider your platform's rules.</div></div></details>
-  </section>
+  </div>
+</section>
+<section class="page" id="behavior" hidden>
+  <div class="head"><div><h1>5. Behavior</h1></div></div>
+  <div class="pane " data-pane="all">
+    <label class="inline"><input type="checkbox" id="enabled"> Extension enabled</label>
 
-  <section>
-    <h2>5. Behavior</h2>
-    <label class="inline"><input type="checkbox" id="removeCommand"> Don't read the command itself aloud</label>
+        <label class="inline"><input type="checkbox" id="removeCommand"> Don't read the command itself aloud</label>
     <div class="grid2">
       <div>
         <label for="maxChars">Max characters per message</label>
@@ -208,11 +242,14 @@
         <details class="info"><summary>Info</summary><div class="lines"><div>After a viewer's command is accepted, any further commands from that same viewer are ignored (not queued) for this many seconds. 0 = off.</div><div>Applies per viewer name and platform, and also to mods.</div></div></details>
       </div>
     </div>
-  </section>
+  </div>
+</section>
+<section class="page" id="updates" hidden>
+  <div class="head"><div><h1>6. Updates</h1></div></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="check">Updates</a><a href="#" role="tab" data-tab="how">How to update</a></div>
+  <div class="pane " data-pane="check">
 
-  <section id="updates">
-    <h2>6. Updates</h2>
-    <div class="status" id="updateStatus" style="margin-top:0"></div>
+        <div class="status" id="updateStatus" style="margin-top:0"></div>
     <div class="toolbar">
       <button class="small" id="checkUpdate">Check for updates now</button>
       <a id="updatePage" class="small" href="#" target="_blank" rel="noopener" style="align-self:center">Open the download page</a>
@@ -220,7 +257,8 @@
     <label class="inline"><input type="checkbox" id="updateCheck"> Check for a new version once a day</label>
     <details class="info"><summary>Info</summary><div class="lines"><div>This only asks GitHub which version is the newest (a public page).</div><div>Nothing about you or your settings is sent.</div><div><b>Nothing is installed automatically</b>: you update by hand.</div></div></details>
 
-    <h2 style="margin-top:16px">How to update</h2>
+  </div>
+  <div class="pane " hidden data-pane="how">
     <ol class="steps">
       <li>Download the new zip from the download page above.</li>
       <li class="crOnly">Click <b>Show where this extension is installed</b> below. Chrome opens the details page of this extension. The folder is listed there as <b>Source</b>.</li>
@@ -233,11 +271,13 @@
     <div class="plainLines ffOnly"><div><b>Firefox:</b> an extension loaded through <code>about:debugging</code> is temporary.</div><div>Firefox removes it when it closes, and may remove its settings with it, so <b>export your settings</b> (section 7) once they work.</div><div>This extension's ID is <code id="extIdFf"></code>.</div></div>
     <details class="info crOnly"><summary>Info</summary><div class="lines"><div>Or open it yourself: type <code>chrome://extensions</code> in the address bar, switch on <b>Developer mode</b>, click <b>Details</b> on VoiceStudio+SimpleVoice OBS Connector and look for <b>Source</b>.</div><div>It shows the full folder path on Windows, macOS and Linux.</div><div>This extension's ID is <code id="extId"></code>.</div></div></details>
     <div class="status" id="whereStatus"></div>
-  </section>
+  </div>
+</section>
+<section class="page" id="backup" hidden>
+  <div class="head"><div><h1>7. Backup: export and import your settings</h1></div></div>
+  <div class="pane " data-pane="all">
 
-  <section id="backup">
-    <h2>7. Backup: export and import your settings</h2>
-    <details class="info"><summary>Info</summary><div class="lines"><div>Saves everything you set up (commands, voices, models, addresses, options and the ID of your OBS URL; never the pairing secret or the Rumble key) in <b>one small file</b>, and loads it back.</div><div>Use it before you delete or move the extension folder, or to move to a new computer or browser.</div><div>The browser keeps the settings together with the extension, so a deleted extension loses them.</div></div></details>
+        <details class="info"><summary>Info</summary><div class="lines"><div>Saves everything you set up (commands, voices, models, addresses, options and the ID of your OBS address; never the pairing secret) in <b>one small file</b>, and loads it back.</div><div>Use it before you delete or move the extension folder, or to move to a new computer or browser.</div><div>The browser keeps the settings together with the extension, so a deleted extension loses them.</div></div></details>
     <div class="toolbar">
       <button id="exportSettings">Export settings to a file</button>
       <button id="importSettings">Import settings from a file...</button>
@@ -245,11 +285,13 @@
     </div>
     <details class="info"><summary>Info</summary><div class="lines"><div><b>Export</b> saves what you last saved (click Save first if you just changed something).</div><div><b>Import</b> replaces the settings with the ones from the file and saves them right away; then click <b>Load voices</b> in section 2.</div><div>The file contains your addresses and your OBS ID, so keep it private.</div></div></details>
     <div class="status" id="backupStatus"></div>
-  </section>
+  </div>
+</section>
+<section class="page" id="debug" hidden>
+  <div class="head"><div><h1>Debug timing</h1></div></div>
+  <div class="pane " data-pane="all">
 
-  <section>
-    <h2>Debug timing</h2>
-    <label class="inline"><input type="checkbox" id="dbgOn"> Measure every emote and command</label>
+        <label class="inline"><input type="checkbox" id="dbgOn"> Measure every emote and command</label>
     <details class="info"><summary>Info</summary><div class="lines"><div>Writes down the time of each step, from the chat to the first sound.</div><div>Needs relay 0.1.5 or newer (SimpleVoice OBS 1.1.0 or newer) for the steps after the relay.</div><div>Takes effect at once, no Save needed. Switch it off when you are done.</div><div>The log holds the last 200 messages and no names.</div></div></details>
     <div class="toolbar">
       <button id="dbgCopy">Copy log</button>
@@ -257,13 +299,14 @@
     </div>
     <div class="status" id="dbgStatus"></div>
     <textarea id="dbgText" rows="8" readonly style="width:100%;margin-top:8px;font-family:monospace;font-size:12px" placeholder="The log appears here after Copy log."></textarea>
-  </section>
-
-  <div class="row-line"><button class="primary" id="save">Save</button><span class="status" id="saveStatus"></span></div>
-  </fieldset>
+  </div>
+</section>
+  <div class="savebar" id="savebar"><button class="primary" id="save">Save</button><span class="status" id="saveStatus"></span></div>
+</fieldset>
 
   <p class="note" style="text-align:center;margin-top:28px">VoiceStudio+SimpleVoice OBS Connector is free and open source software (GPL-3.0). Free to use, share and modify. Inspired by Social Stream Ninja.</p>
 </main>
+</div>
 <script src="lib/shared.js"></script>
 <script src="options.js"></script>
 </body>

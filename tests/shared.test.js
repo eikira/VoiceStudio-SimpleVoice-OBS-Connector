@@ -227,7 +227,7 @@ test('names and payloads', () => {
 test('relay gate: protocol 4, the program it serves, and the minimum version of that program', () => {
   const vs = { kind: 'voicestudio', name: 'VoiceStudio OBS Connector Relay', version: '0.1.5', protocol: 4 };
   const sv = { kind: 'simplevoice', name: 'SimpleVoice OBS Relay', version: '1.1.0', protocol: 4 };
-  assert.deepStrictEqual(S.checkRelayInfo(vs, 'voicestudio'), { ok: true, reason: '', version: '0.1.5', kind: 'voicestudio' });
+  assert.deepStrictEqual(S.checkRelayInfo(vs, 'voicestudio'), { ok: true, reason: '', version: '0.1.5', kind: 'voicestudio', protocol: 4 });
   assert.strictEqual(S.checkRelayInfo(sv, 'simplevoice').ok, true);
   assert.strictEqual(S.RELAY_MIN_PROTOCOL, 4);
   assert.deepStrictEqual(S.RELAY_MIN_VERSIONS, { voicestudio: '0.1.5', simplevoice: '1.1.0' });
@@ -414,33 +414,20 @@ test('subscribers: a mapping keeps its access, anything else becomes everyone', 
   assert.deepStrictEqual(r.config.mappings.map((m) => m.access), ['subs', 'everyone', 'everyone']);
 });
 
-test('subscribers: the key is cleaned, never exported, and an import keeps the browser\'s own key', () => {
-  assert.strictEqual(S.cleanRumbleKey('https://rumble.com/-livestream-api/get-data?key=abcdEFGH1234'), 'abcdEFGH1234');
-  assert.strictEqual(S.cleanRumbleKey('  abcdEFGH1234 '), 'abcdEFGH1234');
-  assert.strictEqual(S.cleanRumbleKey('short'), '');
-  assert.strictEqual(S.cleanRumbleKey('has space inside'), '');
-  const doc = S.buildExport(Object.assign({}, S.DEFAULTS, { overlayId: 'abcdefgh1234', rumbleKey: 'abcdEFGH1234' }), '0.3.0');
+test('roles: the relay answer becomes a group; the extension has no Rumble key any more', () => {
+  assert.strictEqual(S.roleGroup({ known: true, subscriber: true, owner: false }), 'subscriber');
+  assert.strictEqual(S.roleGroup({ known: true, subscriber: false, owner: true }), 'admin');
+  assert.strictEqual(S.roleGroup({ known: true, subscriber: true, owner: true }), 'admin');
+  assert.strictEqual(S.roleGroup({ known: true, subscriber: false, owner: false }), '');
+  assert.strictEqual(S.roleGroup({ known: false, subscriber: true, owner: true }), '', 'unknown means not verified');
+  assert.strictEqual(S.roleGroup(null), '');
+  assert.strictEqual(S.chatterRank([], S.roleGroup({ known: true, subscriber: true })), 1);
+  assert.strictEqual(S.chatterRank([], S.roleGroup({ known: true, owner: true })), 5);
+  for (const gone of ['RUMBLE_API', 'cleanRumbleKey', 'parseRumbleAnswer', 'rumbleGroup', 'rumbleNewMessages']) assert.strictEqual(S[gone], undefined, gone);
+  assert.strictEqual('rumbleKey' in S.DEFAULTS, false);
+  const doc = S.buildExport(Object.assign({}, S.DEFAULTS, { overlayId: 'abcdefgh1234', rumbleKey: 'abcdEFGH1234' }), '0.4.0');
   assert.strictEqual(JSON.stringify(doc).includes('abcdEFGH1234'), false);
-  assert.strictEqual(S.parseImport(JSON.stringify(doc), 'x', 'ownKey12345').config.rumbleKey, 'ownKey12345');
-  assert.strictEqual(S.parseImport(JSON.stringify(doc), 'x').config.rumbleKey, '');
-  // a key inside a file is ignored too
-  const sneaky = JSON.parse(JSON.stringify(doc)); sneaky.settings.rumbleKey = 'fileKey12345';
-  assert.strictEqual(S.parseImport(JSON.stringify(sneaky), 'x', 'ownKey12345').config.rumbleKey, 'ownKey12345');
-});
-
-test('subscribers: groups: admin, subscriber, nobody', () => {
-  const p = S.parseRumbleAnswer(rumbleData());
-  assert.strictEqual(p.ok, true);
-  assert.strictEqual(p.admin, 'thechannel');
-  assert.strictEqual(S.rumbleGroup(p, 'TheChannel'), 'admin');
-  assert.strictEqual(S.rumbleGroup(p, '@SubOne'), 'subscriber');
-  assert.strictEqual(S.rumbleGroup(p, 'Random'), '');
-  assert.strictEqual(S.rumbleGroup(p, ''), '');
-  assert.strictEqual(S.rumbleGroup({ ok: false }, 'SubOne'), '');
-  assert.strictEqual(S.parseRumbleAnswer({}).ok, false);
-  assert.strictEqual(S.parseRumbleAnswer({ subscribers: { num_subscribers: 5 } }).ok, false);
-  // only names are kept: nothing else of the answer (like the stream key) is in the result
-  assert.deepStrictEqual(Object.keys(S.parseRumbleAnswer(Object.assign(rumbleData(), { stream_key: 'SECRET' }))).sort(), ['admin', 'error', 'listed', 'names', 'ok', 'total']);
+  assert.strictEqual('rumbleKey' in S.parseImport(JSON.stringify(doc), 'x').config, false);
 });
 
 // ---- 0.3.0: finding the relay -------------------------------------------------------------------
@@ -552,26 +539,28 @@ test('soundbiteNameOk: letters, digits, - and _, and the r+ of Rumble emotes, li
 });
 
 test('levels: the ladder, the names of the badges and the soundbite levels', () => {
-  assert.deepStrictEqual(S.LEVELS.map((l) => l.id), ['everyone', 'subs', 'supporter', 'supporter-plus', 'supporter-plus-plus', 'moderator', 'admin', 'owner']);
+  assert.deepStrictEqual(S.LEVELS.map((l) => l.id), ['everyone', 'subs', 'supporter', 'moderator', 'admin', 'owner']);
+  assert.strictEqual(S.normalizeLevel('supporter-plus'), 'supporter', 'the old yellow level is the supporter level now');
+  assert.strictEqual(S.normalizeLevel('supporter-plus-plus'), 'supporter', 'the old blue level is the supporter level now');
   assert.strictEqual(S.normalizeLevel('subs'), 'subs');
   assert.strictEqual(S.normalizeLevel('nonsense'), 'everyone');
   assert.strictEqual(S.normalizeLevel(undefined), 'everyone');
   assert.strictEqual(S.badgeLevel(['whale-gray']), 2);
-  assert.strictEqual(S.badgeLevel(['whale-yellow', 'verified']), 3);
-  assert.strictEqual(S.badgeLevel(['Supporter++']), 4);
-  assert.strictEqual(S.badgeLevel(['Supporter+']), 3);
-  assert.strictEqual(S.badgeLevel(['moderator', 'whale-blue']), 5, 'the highest wins');
+  assert.strictEqual(S.badgeLevel(['whale-yellow', 'verified']), 2, 'every whale is one supporter level');
+  assert.strictEqual(S.badgeLevel(['Supporter++']), 2);
+  assert.strictEqual(S.badgeLevel(['Supporter+']), 2);
+  assert.strictEqual(S.badgeLevel(['moderator', 'whale-blue']), 3, 'the highest wins');
   assert.strictEqual(S.badgeLevel(['verified']), 0);
-  assert.strictEqual(S.chatterRank([], 'admin'), 7);
-  assert.strictEqual(S.chatterRank(['admin'], 'subscriber'), 6);
-  assert.ok(S.levelAllows('subs', 5) && !S.levelAllows('moderator', 4) && S.levelAllows('everyone', 0));
+  assert.strictEqual(S.chatterRank([], 'admin'), 5);
+  assert.strictEqual(S.chatterRank(['admin'], 'subscriber'), 4);
+  assert.ok(S.levelAllows('subs', 3) && !S.levelAllows('moderator', 2) && S.levelAllows('everyone', 0));
   assert.deepStrictEqual(S.soundbiteLevels(['A', 'b'], { B: 'moderator', c: 'everyone', A: 'weird' }), { b: 'moderator' });
   assert.deepStrictEqual(S.soundbiteLevels(undefined, undefined), {});
 });
 
 test('levels: a voice keeps any known level and everything else becomes everyone', () => {
   const r = S.sanitizeConfig({ mappings: [{ command: 'a', voice: 'v', access: 'moderator' }, { command: 'b', voice: 'v', access: 'supporter-plus-plus' }, { command: 'c', voice: 'v', access: 'x' }] }, 'abcdefgh1234');
-  assert.deepStrictEqual(r.config.mappings.map((m) => m.access), ['moderator', 'supporter-plus-plus', 'everyone']);
+  assert.deepStrictEqual(r.config.mappings.map((m) => m.access), ['moderator', 'supporter', 'everyone']);
 });
 
 // Chrome refuses to load a content script that is not clean UTF-8 (a raw U+FFFF in a regular expression is
@@ -621,7 +610,7 @@ test('pairing code from the SimpleVoice panel is read, a damaged one is refused'
 test('recurring_subscription counts as Sub', () => {
   const S = require('../extension/lib/shared.js');
   assert.strictEqual(S.badgeLevel(['recurring_subscription']), 1);
-  assert.strictEqual(S.badgeLevel(['moderator', 'recurring_subscription', 'whale-blue']), 5);
+  assert.strictEqual(S.badgeLevel(['moderator', 'recurring_subscription', 'whale-blue']), 3);
 });
 
 test('spam limits: same clip 20 s for everybody, a different clip 10 s after any clip, 0 turns off', () => {
@@ -677,9 +666,9 @@ test('levels: a Locals supporter counts as a Sub, before the supporter words are
   assert.strictEqual(S.badgeLevel(['locals_supporter']), 1);
   assert.strictEqual(S.badgeLevel(['Locals Supporter']), 1);
   assert.strictEqual(S.badgeLevel(['locals']), 1);
-  assert.strictEqual(S.badgeLevel(['supporter']), 2, 'a plain supporter is still the gray whale level');
-  assert.strictEqual(S.badgeLevel(['locals_supporter', 'whale-blue']), 4, 'the highest still wins');
-  assert.strictEqual(S.badgeLevel(['moderator', 'locals_supporter']), 5);
+  assert.strictEqual(S.badgeLevel(['supporter']), 2, 'a plain supporter is the supporter level');
+  assert.strictEqual(S.badgeLevel(['locals_supporter', 'whale-blue']), 2, 'the highest still wins');
+  assert.strictEqual(S.badgeLevel(['moderator', 'locals_supporter']), 3);
   assert.strictEqual(S.levelAllows('subs', S.chatterRank(['locals_supporter'], '')), true);
   assert.strictEqual(S.levelAllows('supporter', S.chatterRank(['locals_supporter'], '')), false, 'a Sub is not a whale');
 });

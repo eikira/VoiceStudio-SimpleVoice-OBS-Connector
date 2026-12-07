@@ -71,9 +71,10 @@ for (const [label, envName, secretRel] of [['VoiceStudio relay', 'RELAY_BIN_VS',
       // a wrong secret is refused
       const bad = await S.relayFetch('x'.repeat(24), R.base + '/status?id=' + ID);
       assert.strictEqual(bad.status, 401);
-      // /info needs nothing and names protocol 4
+      // /info needs nothing and names protocol 5
       const info = await (await fetch(R.base + '/info')).json();
-      assert.strictEqual(info.protocol, S.RELAY_MIN_PROTOCOL);
+      assert.strictEqual(info.protocol, S.RELAY_ALERTS_PROTOCOL);
+      assert.ok(info.protocol >= S.RELAY_MIN_PROTOCOL);
       l.close();
     } finally { R.stop(); }
   });
@@ -90,7 +91,47 @@ for (const [label, envName, secretRel] of [['VoiceStudio relay', 'RELAY_BIN_VS',
       } finally { Date.now = realNow; S.resetClock(); }
     } finally { R.stop(); }
   });
+
+  test(label + ': the signed role check says "not known" without a Rumble API key, and refuses an unsigned call', opts, async () => {
+    const R = await start(bin, secretRel);
+    try {
+      const body = JSON.stringify({ platform: 'rumble', user: 'SomeChatter' });
+      const r = await S.relayFetch(R.secret, R.base + '/v1/roles/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      assert.strictEqual(r.status, 200);
+      const a = await r.json();
+      assert.strictEqual(a.known, false);
+      assert.strictEqual(S.roleGroup(a), '');
+      const bad = await fetch(R.base + '/v1/roles/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      assert.strictEqual(bad.status, 401);
+    } finally { R.stop(); }
+  });
 }
+
+test('SimpleVoice OBS relay: the first extension keeps its OBS address, New ID changes it, a platform ID leaves it alone', { skip: process.env.RELAY_BIN_SV ? false : 'RELAY_BIN_SV is not set' }, async () => {
+  const R = await start(process.env.RELAY_BIN_SV, path.join('SimpleVoiceOBS', 'pairing-secret.txt'));
+  const call = async (method, p, obj) => {
+    const r = await S.relayFetch(R.secret, R.base + p, Object.assign({ method }, obj ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) } : {}));
+    assert.strictEqual(r.status, 200, p);
+    return r.json();
+  };
+  try {
+    const first = await call('GET', '/v1/alerts/urls');
+    assert.deepStrictEqual(Object.keys(first.platforms).sort(), ['kick', 'rumble', 'twitch', 'youtube']);
+    const mine = 'myoldextensionid1234';
+    const ad = await call('POST', '/v1/alerts/adopt', { id: mine });
+    assert.strictEqual(ad.global.id, mine);
+    assert.ok(ad.global.url.endsWith('/overlay.html?id=' + mine));
+    const again = await call('POST', '/v1/alerts/adopt', { id: 'someotherextension99' });
+    assert.strictEqual(again.global.id, mine, 'only the first one is adopted');
+    const k = await call('POST', '/v1/alerts/newid', { which: 'kick' });
+    assert.notStrictEqual(k.platforms.kick.id, first.platforms.kick.id);
+    assert.strictEqual(k.global.id, mine);
+    const g = await call('POST', '/v1/alerts/newid', { which: 'global' });
+    assert.notStrictEqual(g.global.id, mine);
+    const unsigned = await fetch(R.base + '/v1/alerts/urls');
+    assert.strictEqual(unsigned.status, 401);
+  } finally { R.stop(); }
+});
 
 test('SimpleVoice OBS relay: a signed upload with a body hash, then the clip is listed', { skip: process.env.RELAY_BIN_SV ? false : 'RELAY_BIN_SV is not set' }, async () => {
   const R = await start(process.env.RELAY_BIN_SV, path.join('SimpleVoiceOBS', 'pairing-secret.txt'));

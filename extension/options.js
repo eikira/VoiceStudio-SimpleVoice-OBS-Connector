@@ -175,16 +175,14 @@
     return row;
   }
 
-  // A level other than "Everyone" works from the badges in the chat. The Rumble key makes it sure (it adds the
-  // subscriber list and the channel owner), so without it a short hint is shown.
+  // A level other than "Everyone" works from the badges in the chat; the relay's Rumble API adds the sure check.
   function syncWho() {
-    var hasKey = !!S.cleanRumbleKey($('rumbleKey').value);
     document.querySelectorAll('#mappings .row').forEach(function (r) {
       var sel = r.querySelector('select.who');
       var st = r.querySelector('.rowStatus');
-      if (sel.value !== 'everyone' && !hasKey) {
-        if (st.className.indexOf('bad') === -1) { st.className = 'rowStatus muted'; st.textContent = 'Uses the badges in the chat. The Rumble key (below) makes this check sure.'; }
-      } else if (/Rumble key/.test(st.textContent)) { st.className = 'rowStatus muted'; st.textContent = ''; }
+      if (sel.value !== 'everyone') {
+        if (st.className.indexOf('bad') === -1) { st.className = 'rowStatus muted'; st.textContent = 'Uses the badges in the chat. The relay\'s Rumble API (highly recommended) makes this check sure.'; }
+      } else if (/Rumble API/.test(st.textContent)) { st.className = 'rowStatus muted'; st.textContent = ''; }
     });
   }
 
@@ -288,14 +286,14 @@
   }
 
   // Shows only what the chosen engine needs. `changedByUser`: the voice list belongs to the other program now.
-  var sbOpenFor = null; // the engine the soundbite box was last opened or folded for
   function applyEngine(changedByUser, skipCheck) {
     var sv = curEngine() === 'simplevoice';
     document.body.classList.toggle('sv', sv);
-    // Soundbites only exist in SimpleVoice OBS: with VoiceStudio the section is folded and nothing in it can be used.
+    document.dispatchEvent(new Event('vs-engine'));
+    checkVoiceUpload();
+    // Soundbites only exist in SimpleVoice OBS: with VoiceStudio nothing in the section can be used.
     $('sbSet').disabled = !sv;
     $('sbWhy').hidden = sv;
-    if (sbOpenFor !== sv) { $('sbBox').open = sv; sbOpenFor = sv; }
     document.querySelectorAll('.engName').forEach(function (el) { el.textContent = engName(); });
     if (changedByUser) {
       // Each program keeps its own sections 2 and 4: keep what is on the page for the old one, show the other one's.
@@ -322,8 +320,7 @@
       removeCommand: $('removeCommand').checked,
       maxChars: Math.max(10, Math.min(2000, parseInt($('maxChars').value, 10) || S.DEFAULTS.maxChars)),
       cooldownSec: Math.max(0, Math.min(3600, parseInt($('cooldown').value, 10) || 0)),
-      updateCheck: $('updateCheck').checked,
-      rumbleKey: S.cleanRumbleKey($('rumbleKey').value)
+      updateCheck: $('updateCheck').checked
     }, collectReadAll());
     cfg.profiles = {};
     S.ENGINES.forEach(function (e) { cfg.profiles[e] = e === cfg.engine ? S.profileOf(cfg) : profiles[e] || S.defaultProfile(); });
@@ -332,7 +329,6 @@
 
   function validate(cfg) {
     if (!S.isValidHttpUrl(cfg.relayUrl)) return 'The relay address must start with http:// or https://';
-    if ($('rumbleKey').value.trim() && !cfg.rumbleKey) return 'The Rumble key does not look right. Paste the key, or the whole API address with ?key=...';
     var seen = {};
     for (var i = 0; i < cfg.mappings.length; i++) {
       var m = cfg.mappings[i];
@@ -350,9 +346,50 @@
     return '';
   }
 
+  // ---- OBS addresses --------------------------------------------------------------------------
+  // SimpleVoice OBS owns them (global + one per platform); the extension asks with signed calls (background.js) and
+  // keeps the last list. VoiceStudio has one address, made here from the ID.
+  var CHAIN_ON = '<svg viewBox="0 0 16 16" fill="none" stroke="#2e9e4f" stroke-width="2" stroke-linecap="round"><title>An OBS page is connected</title><rect x="1.5" y="5.5" width="8" height="5" rx="2.5"/><rect x="6.5" y="5.5" width="8" height="5" rx="2.5"/></svg>';
+  var CHAIN_OFF = '<svg viewBox="0 0 16 16" fill="none" stroke="#c0392b" stroke-width="2" stroke-linecap="round"><title>No OBS page is connected</title><rect x="0.8" y="5.5" width="6" height="5" rx="2.5"/><rect x="9.2" y="5.5" width="6" height="5" rx="2.5"/><path d="M3 14 13 2"/></svg>';
+  var URL_WHICH = ['global', 'rumble', 'youtube', 'twitch', 'kick'];
+  var urlsData = null;
+
   function refreshObsUrl() {
-    var cfg = { relayUrl: S.trimUrl($('relayUrl').value) || S.DEFAULTS.relayUrl, overlayId: overlayId };
-    $('obsUrl').value = S.overlayUrl(cfg);
+    var sv = curEngine() === 'simplevoice';
+    URL_WHICH.forEach(function (w) {
+      var line = document.querySelector('.urlLine[data-which="' + w + '"]');
+      var u = null;
+      if (w === 'global') u = sv ? (urlsData && urlsData.global) : { url: S.overlayUrl({ relayUrl: S.trimUrl($('relayUrl').value) || S.DEFAULTS.relayUrl, overlayId: overlayId }) };
+      else if (sv) u = urlsData && (urlsData.platforms || {})[w];
+      var off = w !== 'global' && !sv;
+      line.classList.toggle('off', off);
+      line.querySelector('input').value = u && u.url ? u.url : '';
+      line.querySelector('.ucopy').disabled = !(u && u.url);
+      line.querySelector('.unew').disabled = off || (sv && !urlsData);
+      var conn = line.querySelector('.uconn');
+      conn.innerHTML = u && typeof u.connected === 'number' ? (u.connected > 0 ? CHAIN_ON : CHAIN_OFF) : '';
+    });
+  }
+
+  function loadObsUrls(force) {
+    if (curEngine() !== 'simplevoice') { refreshObsUrl(); return Promise.resolve(); }
+    return new Promise(function (resolve) {
+      chrome.runtime.sendMessage({ type: 'obsurls', force: !!force }, function (res) {
+        void chrome.runtime.lastError;
+        if (res && res.urls) {
+          urlsData = JSON.parse(JSON.stringify(res.urls));
+          if (!res.ok) { // the last list, not live: no connection marks
+            urlsData.global.connected = null;
+            Object.keys(urlsData.platforms || {}).forEach(function (k) { urlsData.platforms[k].connected = null; });
+          }
+          if (res.ok && urlsData.global && urlsData.global.id) overlayId = urlsData.global.id;
+        }
+        refreshObsUrl();
+        if (res && res.ok) setStatus($('urlStatus'), 'Addresses from SimpleVoice OBS, ' + new Date().toLocaleTimeString() + '.', 'muted');
+        else setStatus($('urlStatus'), (res && res.error ? res.error + ' ' : '') + (urlsData ? 'Showing the last list.' : 'No list yet.'), 'bad');
+        resolve();
+      });
+    });
   }
 
   // ---- relay status and pairing -----------------------------------------------------------
@@ -466,7 +503,11 @@
             });
         });
       })
-      .then(function (g) { clearTimeout(timer); return g; });
+      .then(function (g) {
+        clearTimeout(timer);
+        if (g && g.state === 'ready') loadObsUrls(false); else refreshObsUrl();
+        return g;
+      });
   }
 
   // ---- talking to the engine (VoiceStudio, or SimpleVoice OBS on the relay address) -------------
@@ -677,7 +718,6 @@
     $('maxChars').value = cfg.maxChars;
     $('cooldown').value = cfg.cooldownSec;
     $('updateCheck').checked = cfg.updateCheck !== false;
-    $('rumbleKey').value = cfg.rumbleKey || '';
     fillProfile(cfg);
     applyEngine(false);
     refreshObsUrl();
@@ -711,7 +751,7 @@
     if (!file) return;
     if (file.size > S.MAX_IMPORT_BYTES) { setStatus($('backupStatus'), 'The file is too big to be a settings file.', 'bad'); return; }
     file.text().then(function (text) {
-      var r = S.parseImport(text, overlayId, S.cleanRumbleKey($('rumbleKey').value));
+      var r = S.parseImport(text, overlayId);
       if (!r.ok) { setStatus($('backupStatus'), r.error, 'bad'); return; }
       fillForm(r.config);
       var n = r.config.profiles.voicestudio.mappings.length + r.config.profiles.simplevoice.mappings.length;
@@ -727,21 +767,6 @@
     });
   }
 
-  // ---- Rumble key -------------------------------------------------------------------------
-  $('rumbleKey').addEventListener('input', syncWho);
-  $('testKey').addEventListener('click', function () {
-    var key = S.cleanRumbleKey($('rumbleKey').value);
-    if (!key) { setStatus($('keyStatus'), $('rumbleKey').value.trim() ? 'The key does not look right. Paste the key, or the whole API address with ?key=...' : 'Paste your Rumble key first.', 'bad'); return; }
-    setStatus($('keyStatus'), 'Saving and asking Rumble...', 'muted');
-    save().then(function (saved) {
-      if (!saved) { setStatus($('keyStatus'), 'Not saved: see the message at the bottom.', 'bad'); return; }
-      chrome.runtime.sendMessage({ type: 'rumblecheck' }, function (r) {
-        void chrome.runtime.lastError;
-        if (r && r.ok) setStatus($('keyStatus'), 'The key works. Rumble lists ' + r.listed + ' subscriber(s)' + (r.total > r.listed ? ' of ' + r.total : '') + '. The admin account is ' + (r.admin ? '"' + r.admin + '"' : 'not given') + '.', 'good');
-        else setStatus($('keyStatus'), 'Saved, but the key did not work: ' + ((r && r.error) || 'no answer') + '. Until it works, levels above Everyone only use the badges in the chat.', 'bad');
-      });
-    });
-  });
 
 
   // ---- who may use a soundbite (saved at once, in its own place) ------------------------------
@@ -775,7 +800,8 @@
   // ---- the pairing secret gates everything that adds, plays, renames or removes something on the relay --------
   function lock(el, locked) { el.dataset.locked = locked ? '1' : ''; gateLocks(); }
   function gateLocks() {
-    document.querySelectorAll('[data-secret]').forEach(function (el) { el.disabled = !hasSecret || el.dataset.locked === '1'; });
+    var sv = document.body.classList.contains('sv');
+    document.querySelectorAll('[data-secret]').forEach(function (el) { el.disabled = !hasSecret || el.dataset.locked === '1' || (el.hasAttribute('data-svonly') && !sv); });
   }
 
   // A call to the relay with the pairing secret. Fails with a readable message.
@@ -910,15 +936,14 @@
   // ---- add a voice from a recording (graphics card engine only) -------------------------------------
   var VOICE_WAIT_MS = 120000;   // the relay has two minutes to write down the words
   var draftTimer = null;
-  // The whole "Add a voice" block stays folded and unusable until the graphics card engine is ready (and the secret is saved).
+  // The whole "Add a voice" tab stays unusable until the graphics card engine is ready (and the secret is saved).
   function vcBox(usable) {
-    var box = $('vcBox');
-    box.classList.toggle('nogo', !usable);
-    if (!usable) box.open = false;
-    else if (!box.dataset.seen) { box.open = true; box.dataset.seen = '1'; }
+    $('vcBox').classList.toggle('nogo', !usable);
   }
   function checkVoiceUpload() {
     var info = $('vcInfo');
+    // Adding a voice works with SimpleVoice OBS only: with VoiceStudio the whole tab stays gray and cannot be used.
+    if (curEngine() !== 'simplevoice') { setStatus(info, 'Adding voices to VoiceStudio is not available yet. Choose SimpleVoice OBS as the engine to add a voice.', 'muted'); vcBox(false); gateLocks(); return Promise.resolve(); }
     if (!hasSecret) { setStatus(info, '', ''); lock($('vcUpload'), false); vcBox(false); return Promise.resolve(); }
     return relayJson('/v1/voices/upload').then(function (d) {
       if (!d.available) setStatus(info, d.why || 'Voices cannot be added now.', 'muted');
@@ -1199,12 +1224,51 @@
     if (r.sbPairSecret) $('pairSecret').value = r.sbPairSecret;
   });
 
+  // ---- left menu and tabs: one page per section, the address (#commands, #commands/loader) says where we are ----
+  (function () {
+    var pages = Array.prototype.slice.call(document.querySelectorAll('section.page'));
+    var links = Array.prototype.slice.call(document.querySelectorAll('#side a.nav'));
+    function show(pageId, tab) {
+      var page = document.getElementById(pageId) || pages[0];
+      pages.forEach(function (p) { p.hidden = p !== page; });
+      links.forEach(function (a) { a.classList.toggle('cur', a.dataset.page === page.id); });
+      var tabs = Array.prototype.slice.call(page.querySelectorAll(':scope > .tabs a'));
+      var panes = Array.prototype.slice.call(page.querySelectorAll('[data-pane]'));
+      var want = tabs.filter(function (a) { return a.dataset.tab === tab && a.offsetParent !== null; })[0]
+        || tabs.filter(function (a) { return a.classList.contains('on') && a.offsetParent !== null; })[0]
+        || tabs.filter(function (a) { return a.offsetParent !== null; })[0];
+      tabs.forEach(function (a) { a.classList.toggle('on', a === want); });
+      var key = want ? want.dataset.tab : 'all';
+      panes.forEach(function (p) { p.hidden = !!want && p.dataset.pane !== key; });
+      // the Save bar belongs to the settings pages, not to the pairing page
+      $('savebar').hidden = page.id === 'pairing';
+      window.scrollTo(0, 0);
+    }
+    function fromHash() {
+      var h = location.hash.replace(/^#/, '').split('/');
+      show(h[0] || 'pairing', h[1] || '');
+    }
+    document.querySelectorAll('.tabs a').forEach(function (a) {
+      a.addEventListener('click', function (e) {
+        e.preventDefault();
+        location.hash = a.closest('section.page').id + '/' + a.dataset.tab;
+      });
+    });
+    window.addEventListener('hashchange', fromHash);
+    // The engine choice shows or hides tabs: look again when it changes.
+    document.addEventListener('vs-engine', fromHash);
+    fromHash();
+  })();
+
   // ---- startup ----------------------------------------------------------------------------
   function load() {
     chrome.storage.local.get('config').then(function (res) {
       var cfg = Object.assign({}, S.DEFAULTS, res.config || {});
       var fresh = !cfg.overlayId;
       if (fresh) cfg.overlayId = S.randomId();
+      chrome.storage.local.get('obsUrls').then(function (o) {
+        if (o.obsUrls && !urlsData) { urlsData = o.obsUrls; if (urlsData.global) urlsData.global.connected = null; Object.keys(urlsData.platforms || {}).forEach(function (k) { urlsData.platforms[k].connected = null; }); refreshObsUrl(); }
+      });
       fillForm(cfg);
       if (fresh) chrome.storage.local.set({ config: cfg });
       // The relay says which program it serves and whether it accepts the secret; the voice names load when it does.
@@ -1219,17 +1283,31 @@
   $('version').textContent = chrome.runtime.getManifest().version;
   $('relayUrl').addEventListener('input', refreshObsUrl);
   $('relayUrl').addEventListener('change', function () { checkPairing(); });
-  $('copyUrl').addEventListener('click', function () {
-    navigator.clipboard.writeText($('obsUrl').value).then(function () {
-      setStatus($('relayStatus'), 'URL copied.', 'good');
+  URL_WHICH.forEach(function (w) {
+    var line = document.querySelector('.urlLine[data-which="' + w + '"]');
+    line.querySelector('.ucopy').addEventListener('click', function () {
+      navigator.clipboard.writeText(line.querySelector('input').value).then(function () { setStatus($('urlStatus'), 'Address copied.', 'good'); });
+    });
+    line.querySelector('.unew').addEventListener('click', function () {
+      if (!confirm('Make a new address? The old one stops working. You must paste the new address into every OBS source that used the old one.')) return;
+      if (curEngine() !== 'simplevoice') {
+        overlayId = S.randomId();
+        refreshObsUrl();
+        setStatus($('urlStatus'), 'New ID made. Click Save, then paste the new address into OBS.', 'muted');
+        return;
+      }
+      setStatus($('urlStatus'), 'Asking SimpleVoice OBS...', 'muted');
+      chrome.runtime.sendMessage({ type: 'obsnewid', which: w }, function (res) {
+        void chrome.runtime.lastError;
+        if (!res || !res.ok) { setStatus($('urlStatus'), (res && res.error) || 'The extension did not answer.', 'bad'); return; }
+        urlsData = res.urls;
+        if (w === 'global') overlayId = res.urls.global.id;
+        refreshObsUrl();
+        setStatus($('urlStatus'), 'New address made. Paste it into your OBS source again.', 'good');
+      });
     });
   });
-  $('newId').addEventListener('click', function () {
-    if (!confirm('Create a new ID? Your OBS Browser Source URL will change and you must paste the new one into OBS.')) return;
-    overlayId = S.randomId();
-    refreshObsUrl();
-    setStatus($('saveStatus'), 'New ID created. Click Save, then update the URL in OBS.', 'muted');
-  });
+  $('refreshUrls').addEventListener('click', function () { loadObsUrls(true); });
   // Detect: reads /info on the relay address. The relay decides which program is used (see adoptKind).
   $('engine').addEventListener('change', function () { applyEngine(true); setStatus($('engineStatus'), 'Not saved yet. Click Save.', 'muted'); });
   $('detectEngine').addEventListener('click', function () {

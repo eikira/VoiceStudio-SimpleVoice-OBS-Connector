@@ -12,7 +12,7 @@ function make(cfgPatch, opts) {
   opts = opts || {};
   const store = {
     local: { config: Object.assign({ enabled: true, overlayId: 'abc', relayUrl: 'http://127.0.0.1:8787', engine: 'simplevoice', cooldownSec: 0,
-      mappings: [{ command: 'sub', voice: 'anna', access: 'subs' }, { command: 'all', voice: 'bob' }], rumbleKey: 'abcdefghij12345' }, cfgPatch || {}) },
+      mappings: [{ command: 'sub', voice: 'anna', access: 'subs' }, { command: 'all', voice: 'bob' }] }, cfgPatch || {}) },
     session: {}
   };
   if (opts.dbgOn) store.local.dbgOn = true;
@@ -22,14 +22,17 @@ function make(cfgPatch, opts) {
     get: async (k) => { const o = {}; (Array.isArray(k) ? k : [k]).forEach((x) => { if (store[n][x] !== undefined) o[x] = store[n][x]; }); return o; },
     set: async (o) => { Object.assign(store[n], o); }
   });
-  let listener;
+  let listener, installedFn;
   const posts = [];
   const calls = [];   // [{ url, auth }] every call to the relay
   let relaySecret = 'secretsecretsecretsecret12';
-  let rumbleCalls = 0;
+  let n2 = 0;
+  let roleCalls = 0;
+  const rolePlatforms = [];
+  const urlState = { global: 'abc00000000', ids: { rumble: 'r1aaaaaaaa', youtube: 'y1aaaaaaaa', twitch: 't1aaaaaaaa', kick: 'k1aaaaaaaa' }, taken: false };
   const chrome = {
     storage: { local: area('local'), session: area('session'), onChanged: { addListener() {} } },
-    runtime: { id: 'x', onMessage: { addListener: (f) => { listener = f; } }, onInstalled: { addListener() {} }, onStartup: { addListener() {} }, getManifest: () => ({ version: '0' }) },
+    runtime: { id: 'x', onMessage: { addListener: (f) => { listener = f; } }, onInstalled: { addListener: (f) => { installedFn = f; } }, onStartup: { addListener() {} }, getManifest: () => ({ version: '0' }) },
     action: { setBadgeText() {}, setBadgeBackgroundColor() {}, setTitle() {} }, scripting: {}, tabs: { onUpdated: { addListener() {} }, query: async () => [] },
     permissions: { contains: async () => true }
   };
@@ -48,15 +51,25 @@ function make(cfgPatch, opts) {
     const auth = o && o.headers && o.headers.Authorization;
     if (url.startsWith('http://127.0.0.1:8787')) calls.push({ url, auth });
     const isSv = (store.local.config.engine || 'voicestudio') === 'simplevoice';
-    if (url.endsWith('/info')) return ok(Object.assign({ name: isSv ? 'SimpleVoice OBS Relay' : 'VoiceStudio OBS Connector Relay', kind: isSv ? 'simplevoice' : 'voicestudio', version: isSv ? '1.1.0' : '0.1.5', protocol: 4 }, opts.info || {}));
+    if (url.endsWith('/info')) return ok(Object.assign({ name: isSv ? 'SimpleVoice OBS Relay' : 'VoiceStudio OBS Connector Relay', kind: isSv ? 'simplevoice' : 'voicestudio', version: isSv ? '1.1.0' : '0.1.5', protocol: 5 }, opts.info || {}));
     if (url.startsWith('http://127.0.0.1:8787') && !url.endsWith('/info') && !signedWith(auth, o, url, relaySecret)) return { ok: false, status: 401, json: async () => ({ ok: false }) };
     if (url.includes('/status')) return ok({ ok: true, listeners: 1 });
     if (url.endsWith('/v1/soundbites')) { if (opts.clipsDown) throw new Error('down'); return ok({ soundbites: opts.clips || [] }); }
-    if (url.includes('rumble.com/-livestream-api')) {
-      rumbleCalls++;
-      if (opts.rumble403) return { ok: false, status: 403, json: async () => ({}) };
-      if (opts.rumbleFn) return ok(opts.rumbleFn());
-      return ok({ username: 'TheChannel', subscribers: { num_subscribers: 2, recent_subscribers: [{ username: 'SubOne' }, { username: 'SubTwo' }] } });
+    if (url.endsWith('/v1/roles/check')) {
+      roleCalls++;
+      rolePlatforms.push(JSON.parse(o.body).platform);
+      if (opts.rolesDown) return { ok: false, status: 404, json: async () => ({}) };
+      const who = JSON.parse(o.body).user.toLowerCase();
+      const roles = opts.roles || { subone: 'sub', subtwo: 'sub', thechannel: 'owner' };
+      const r = roles[who];
+      return ok({ ok: true, known: opts.rolesKnown !== false, subscriber: r === 'sub', owner: r === 'owner' });
+    }
+    if (url.includes('/v1/alerts/')) {
+      const ent = (id, path) => ({ id, url: 'http://127.0.0.1:8787' + path + '?id=' + id, connected: 0 });
+      const reply = () => ok({ ok: true, global: ent(urlState.global, '/overlay.html'), platforms: Object.fromEntries(Object.keys(urlState.ids).map((k) => [k, ent(urlState.ids[k], '/alerts')])) });
+      if (url.endsWith('/v1/alerts/adopt')) { const id = JSON.parse(o.body).id; if (!urlState.taken) { urlState.global = id; urlState.taken = true; } return reply(); }
+      if (url.endsWith('/v1/alerts/newid')) { const w = JSON.parse(o.body).which, id = 'new' + String(++n2).padStart(8, '0'); if (w === 'global') { urlState.global = id; urlState.taken = true; } else urlState.ids[w] = id; return reply(); }
+      return reply();
     }
     if (url.includes('/send')) { posts.push(JSON.parse(o.body)); return ok({ ok: true, listeners: 1 }); }
     return { ok: false, status: 404, json: async () => ({}) };
@@ -68,7 +81,7 @@ function make(cfgPatch, opts) {
   const chat = (platform, user, text, badges) => new Promise((r) => listener({ type: 'chat', platform, user, text, badges, id: String(++n) }, { id: 'x' }, r));
   const lastError = () => (store.session.stats && store.session.stats.lastError) || '';
   const status = async (platform) => { listener({ type: 'chatstatus', platform, listening: true, seen: 0, last: '' }, { id: 'x', tab: { id: 1 }, frameId: 0 }, () => {}); };
-  return { listener: (m, s, r) => listener(m, s, r), chat, status, posts, calls, setRelaySecret: (v) => { relaySecret = v; }, lastError, rumbleCalls: () => rumbleCalls, store };
+  return { listener: (m, s, r) => listener(m, s, r), chat, status, posts, calls, setRelaySecret: (v) => { relaySecret = v; }, lastError, installed: () => installedFn(), roleCalls: () => roleCalls, rolePlatforms, urlState, store };
 }
 
 test('subscribers-only voice: subscriber and admin are read, others are refused with a reason', async () => {
@@ -82,22 +95,31 @@ test('subscribers-only voice: subscriber and admin are read, others are refused 
   assert.strictEqual(h.posts.length, 2, 'the admin, written in other letters');
   await h.chat('rumble', 'Random', '!all hello');
   assert.strictEqual(h.posts.length, 3, 'a voice for everyone does not check anything');
-  assert.strictEqual(h.rumbleCalls(), 1, 'Rumble is asked once for these commands (30 s)');
+  assert.strictEqual(h.roleCalls(), 3, 'the relay is asked once per name');
+  await h.chat('rumble', 'SubOne', '!sub again');
+  assert.strictEqual(h.roleCalls(), 3, 'a name asked within 30 s is not asked again');
 });
 
-test('subscribers-only voice: other platforms, missing key and a refused key say why', async () => {
+test('subscribers-only voice: every platform is asked by name; an unknown answer and an old relay say why', async () => {
   let h = make();
   await h.chat('twitch', 'SubOne', '!sub hello');
-  assert.strictEqual(h.posts.length, 0);
-  assert.match(h.lastError(), /Rumble only/);
-  h = make({ rumbleKey: '' });
+  assert.strictEqual(h.posts.length, 1, 'the relay checks a Twitch subscriber with the Twitch API');
+  await h.chat('youtube', 'SubOne', '!sub hello');
+  await h.chat('kick', 'Random', '!sub hello');
+  assert.strictEqual(h.posts.length, 2);
+  assert.match(h.lastError(), /Random is not allowed/);
+  assert.deepStrictEqual(h.rolePlatforms, ['twitch', 'youtube', 'kick'], 'the platform goes along, and a name is remembered per platform');
+  h = make({}, { rolesKnown: false });
   await h.chat('rumble', 'SubOne', '!sub hello');
   assert.strictEqual(h.posts.length, 0);
-  assert.match(h.lastError(), /Rumble key in Settings/);
-  h = make({}, { rumble403: true });
+  assert.match(h.lastError(), /SubOne is not allowed/);
+  h = make({}, { rolesDown: true });
   await h.chat('rumble', 'SubOne', '!sub hello');
-  assert.strictEqual(h.posts.length, 0);
-  assert.match(h.lastError(), /did not accept the key/);
+  assert.strictEqual(h.posts.length, 0, 'an old relay (no role check) means "not verified"');
+  h = make({}, { info: { protocol: 4 } });
+  await h.chat('rumble', 'SubOne', '!sub hello', ['subscriber']);
+  assert.strictEqual(h.posts.length, 1, 'the badge from the chat page still works with a protocol 4 relay');
+  assert.strictEqual(h.roleCalls(), 0, 'a protocol 4 relay is never asked');
 });
 
 test('soundbites: a message of only known emotes is sent, anything else stays as before', async () => {
@@ -163,37 +185,20 @@ test('a soundbite for subscribers only: subscribers and admin play it, others lo
   await h.chat('rumble', 'SubOne', ':nein:');
   assert.strictEqual(h.posts.length, 2);
   await h.chat('rumble', 'x', ':nein: again', );
-  await h.chat('twitch', 'SubOne', ':nein:');
-  assert.match(h.lastError(), /Rumble only/);
+  await h.chat('twitch', 'Random', ':nein:');
+  assert.match(h.lastError(), /Random is not allowed/);
 });
 
-test('Rumble: the page reader triggers clips and commands; the API only keeps the subscriber list fresh', async () => {
-  let t = 1795782389;
-  const msgs = [{ username: 'Old', badges: [], text: ':BobRoss:', created_on: new Date((t - 5) * 1000).toISOString() }];
-  const data = () => ({ now: t, username: 'TheChannel', subscribers: { num_subscribers: 1, recent_subscribers: [{ username: 'ApiSub' }] },
-    livestreams: [{ id: 's1', chat: { recent_messages: msgs.slice().reverse() } }] });
-  const h = make({}, { clips: clipsNein, rumbleFn: data });
-  await h.status('rumble');
-  await sleep(300);
-  t += 1;
-  msgs.push({ username: 'Plain', badges: [], text: 'good evening :BobRoss:', created_on: new Date(t * 1000).toISOString() });
-  msgs.push({ username: 'Boss', badges: ['verified', 'admin'], text: ':nein:', created_on: new Date(t * 1000).toISOString() });
-  await sleep(1700);
-  assert.strictEqual(h.posts.length, 0, 'a message that only the API lists triggers nothing: ' + JSON.stringify(h.posts));
-  assert.match(JSON.stringify(h.store.session.rumbleApi || {}), /subscriber list/);
-  // the page reader's copy of a Rumble message is used (it used to be skipped while the API worked)
+test('Rumble: the page reader triggers clips and commands; the relay role check is the extra check for levels', async () => {
+  const h = make({}, { clips: clipsNein });
   const r = await h.chat('rumble', 'Plain', ':BobRoss:');
   assert.strictEqual(r.ok, true);
-  assert.strictEqual(r.skipped, undefined, 'not skipped');
   assert.strictEqual(h.posts.length, 1);
-  assert.match(h.posts[0].text, /:BobRoss:/);
-  // the subscriber list from the API is what the level check uses (30 s cache): no badge on the page, still a Sub
-  const calls = h.rumbleCalls();
-  await h.chat('rumble', 'ApiSub', '!sub hello', []);
-  assert.strictEqual(h.posts.length, 2, 'the subscriber from the API list may use a Subs voice');
-  assert.strictEqual(h.rumbleCalls() - calls <= 2, true, 'the cache from the poll was used (no extra ask per command)');
-  h.store.local.config.enabled = false; // ends the polling loop
-  await sleep(900);
+  await h.chat('rumble', 'SubOne', '!sub hello', []);
+  assert.strictEqual(h.posts.length, 2, 'no badge on the page, but the relay knows a subscriber');
+  const sent = h.calls.filter((c) => /roles\/check/.test(c.url));
+  assert.strictEqual(sent.length, 1);
+  assert.ok(/^SV4 /.test(sent[0].auth), 'the role check is signed');
 });
 
 test('Rumble: the same user and text twice within 3 seconds is read once', async () => {
@@ -209,7 +214,7 @@ test('Rumble: the same user and text twice within 3 seconds is read once', async
 
 // ---- permission levels --------------------------------------------------------------------------
 test('levels: a voice for moderators is read for moderators, admins and the channel owner, not for subscribers or whales', async () => {
-  const h = make({ mappings: [{ command: 'mod', voice: 'anna', access: 'moderator' }], rumbleKey: '' });
+  const h = make({ mappings: [{ command: 'mod', voice: 'anna', access: 'moderator' }] });
   await h.chat('rumble', 'SubOne', '!mod hi', ['subscriber']);
   await h.chat('rumble', 'Whale', '!mod hi', ['whale-blue']);
   await h.chat('rumble', 'Nobody', '!mod hi', []);
@@ -221,14 +226,14 @@ test('levels: a voice for moderators is read for moderators, admins and the chan
 });
 
 test('levels: the Rumble lists still count (subscriber list for Sub, the channel owner for every level)', async () => {
-  const h = make({ mappings: [{ command: 'sub', voice: 'anna', access: 'subs' }, { command: 'own', voice: 'anna', access: 'owner' }, { command: 'wh', voice: 'anna', access: 'supporter-plus' }] });
+  const h = make({ mappings: [{ command: 'sub', voice: 'anna', access: 'subs' }, { command: 'own', voice: 'anna', access: 'owner' }, { command: 'wh', voice: 'anna', access: 'supporter' }] });
   await h.chat('rumble', 'SubOne', '!sub a', []);
   assert.strictEqual(h.posts.length, 1, 'on the list, without a badge');
   await h.chat('rumble', 'SubOne', '!wh a', []);
-  assert.strictEqual(h.posts.length, 1, 'a subscriber is not a yellow whale');
+  assert.strictEqual(h.posts.length, 1, 'a subscriber is not a supporter');
   await h.chat('rumble', 'Whale', '!wh a', ['whale-yellow']);
   await h.chat('rumble', 'Whale2', '!wh b', ['whale-blue']);
-  assert.strictEqual(h.posts.length, 3, 'yellow and blue reach yellow');
+  assert.strictEqual(h.posts.length, 3, 'every whale reaches the supporter level');
   await h.chat('rumble', 'Ad', '!own a', ['admin']);
   assert.strictEqual(h.posts.length, 3, 'an admin badge is not the channel owner');
   await h.chat('rumble', 'theChannel', '!own a', []);
@@ -237,8 +242,8 @@ test('levels: the Rumble lists still count (subscriber list for Sub, the channel
 
 test('levels: a soundbite can have its own level, and a level of everyone cancels the old subscriber list', async () => {
   const h = make({}, { clips: clipsNein });
-  h.store.local.sbLevels = { nein: 'supporter-plus' };
-  await h.chat('rumble', 'a', ':nein:', ['whale-gray']);
+  h.store.local.sbLevels = { nein: 'supporter-plus' }; // an old saved level reads as the supporter level
+  await h.chat('rumble', 'a', ':nein:', ['verified']);
   assert.strictEqual(h.posts.length, 0);
   await h.chat('rumble', 'b', ':nein:', ['whale-yellow']);
   assert.strictEqual(h.posts.length, 1);
@@ -372,7 +377,7 @@ test('payload: no speed, no format, no endpoint go to the relay', async () => {
 });
 
 test('a Locals supporter counts as a Sub in the level check', async () => {
-  const h = make({ rumbleKey: '', mappings: [{ command: 'sub', voice: 'anna', access: 'subs' }] });
+  const h = make({ mappings: [{ command: 'sub', voice: 'anna', access: 'subs' }] }, { roles: {} });
   await h.chat('rumble', 'Loc', '!sub hi', ['locals_supporter']);
   assert.strictEqual(h.posts.length, 1);
 });
@@ -389,4 +394,43 @@ test('pairing: when the relay\'s secret changes, the first refused message makes
   await h.chat('rumble', 'b', '!all three');         // checked again: the secret is wrong, so nothing is sent
   assert.strictEqual(sends(), after, 'no further send with a secret the relay does not know');
   assert.strictEqual(h.posts.length, 1, 'only the first message was delivered');
+});
+
+test('OBS addresses: the first connection keeps the extension\'s own ID; New ID follows the relay', async () => {
+  const h = make();
+  const answer = await new Promise((r) => h.listener({ type: 'obsurls', force: true }, { id: 'x' }, r));
+  assert.strictEqual(answer.ok, true);
+  assert.strictEqual(answer.urls.global.id, 'abc', 'the relay adopted the ID the extension already used');
+  assert.strictEqual(Object.keys(answer.urls.platforms).join(), 'rumble,youtube,twitch,kick');
+  assert.ok(h.store.local.obsUrls, 'the last list is kept');
+  assert.ok(h.calls.filter((c) => /v1\/alerts/.test(c.url)).every((c) => /^SV4 /.test(c.auth)), 'every address call is signed');
+  const nw = await new Promise((r) => h.listener({ type: 'obsnewid', which: 'global' }, { id: 'x' }, r));
+  assert.strictEqual(nw.ok, true);
+  assert.notStrictEqual(nw.urls.global.id, 'abc');
+  assert.strictEqual(h.store.local.config.overlayId, nw.urls.global.id, 'the extension uses the new global ID');
+  const keepGlobal = nw.urls.global.id;
+  const pl = await new Promise((r) => h.listener({ type: 'obsnewid', which: 'kick' }, { id: 'x' }, r));
+  assert.ok(pl.ok);
+  assert.strictEqual(pl.urls.global.id, keepGlobal, 'a new platform address leaves the global one');
+  assert.notStrictEqual(pl.urls.platforms.kick.id, 'k1aaaaaaaa');
+  assert.strictEqual(h.store.local.config.overlayId, keepGlobal);
+});
+
+test('OBS addresses: VoiceStudio has one address, an old SimpleVoice OBS gets a clear message', async () => {
+  let h = make({ engine: 'voicestudio' });
+  let a = await new Promise((r) => h.listener({ type: 'obsurls' }, { id: 'x' }, r));
+  assert.strictEqual(a.ok, true);
+  assert.match(a.urls.global.url, /overlay\.html\?id=abc$/);
+  assert.strictEqual(JSON.stringify(a.urls.platforms), '{}');
+  h = make({}, { info: { protocol: 4 } });
+  a = await new Promise((r) => h.listener({ type: 'obsurls', force: true }, { id: 'x' }, r));
+  assert.strictEqual(a.ok, false);
+  assert.match(a.error, /too old/);
+});
+
+test('an update from an older version removes the Rumble key that was saved in the browser', async () => {
+  const h = make({ rumbleKey: 'oldkey-oldkey-12345' });
+  assert.strictEqual(h.store.local.config.rumbleKey, 'oldkey-oldkey-12345');
+  await h.installed();
+  assert.strictEqual('rumbleKey' in h.store.local.config, false);
 });

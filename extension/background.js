@@ -126,54 +126,37 @@ async function postToRelay(cfg, payload, D) {
 }
 
 // ---- Rumble: permission levels ---------------------------------------------------------------------
-// A voice or a clip with a level above "everyone" is only used on Rumble. The badges of the message come first;
-// the user's own Rumble Live Stream API key adds the sure check: the subscriber list and the channel's own account
-// name (the owner). The answer is kept for 30 seconds, so a busy chat does not ask Rumble for every command.
-// Only names are kept: the answer also holds the stream key.
-const RUMBLE_CACHE_MS = 30000;
-let liveInflight = null;
-let rumbleCache = { at: 0, key: '', parsed: null };
+// A voice or a clip with a level above "everyone" is only used on Rumble. The badges the chat page shows come
+// first. As an extra check the relay (which may hold the user's Rumble API key; the extension never does) is asked
+// with a signed call whether the name is a subscriber or the channel's own account. The answer is kept for
+// 30 seconds, so a busy chat does not ask the relay for every command. An old relay, an unknown answer or an
+// error count as "not verified": the badges alone decide then.
+const ROLE_CACHE_MS = 30000;
+const roleCache = new Map(); // platform|name -> { at, group }
 
-function hideKey(text, key) {
-  let t = String(text || '');
-  if (key) t = t.split(key).join('***').split(encodeURIComponent(key)).join('***');
-  return t;
-}
-
-// Asks Rumble once. Returns { data } or { error }. Two asks at the same moment share one request.
-function askRumble(cfg) {
-  if (liveInflight) return liveInflight;
-  liveInflight = (async () => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 10000);
-    try {
-      const res = await fetch(S.RUMBLE_API + '?key=' + encodeURIComponent(cfg.rumbleKey), { cache: 'no-store', credentials: 'omit', signal: ctrl.signal });
-      if (!res.ok) {
-        return { error: (res.status === 401 || res.status === 403 || res.status === 404)
-          ? 'Rumble did not accept the key (answer ' + res.status + ').' : 'Rumble answered ' + res.status + '.' };
-      }
-      const data = await res.json().catch(() => null);
-      return data ? { data } : { error: 'Rumble gave no usable answer.' };
-    } catch (e) {
-      return { error: e.name === 'AbortError' ? 'Rumble did not answer in time.' : 'Cannot reach Rumble: ' + hideKey(e.message || String(e), cfg.rumbleKey) };
-    } finally {
-      clearTimeout(timer);
+async function relayRole(cfg, platform, user) {
+  const name = S.nameKey(user);
+  if (!name) return '';
+  const key = platform + '|' + name;
+  const hit = roleCache.get(key);
+  if (hit && Date.now() - hit.at < ROLE_CACHE_MS) return hit.group;
+  let group = '';
+  try {
+    if ((await relayReady(cfg)) && gate.protocol >= S.RELAY_ALERTS_PROTOCOL) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      try {
+        const res = await S.relayFetch(await getSecret(), S.trimUrl(cfg.relayUrl) + '/v1/roles/check', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ platform, user: String(user).slice(0, 80) }), signal: ctrl.signal
+        });
+        if (res.ok) group = S.roleGroup(await res.json().catch(() => null));
+      } finally { clearTimeout(timer); }
     }
-  })().finally(() => { liveInflight = null; });
-  return liveInflight;
-}
-
-// The subscriber list and the admin name, from Rumble or from the last answer (30 s). Returns { parsed } or { error }.
-async function rumbleLists(cfg) {
-  const now = Date.now();
-  if (rumbleCache.parsed && rumbleCache.key === cfg.rumbleKey && now - rumbleCache.at < RUMBLE_CACHE_MS) return { parsed: rumbleCache.parsed };
-  const answer = await askRumble(cfg);
-  await chrome.storage.session.set({ rumbleCheck: { at: Date.now(), ok: !!answer.data, error: answer.error || '' } });
-  if (!answer.data) return { error: answer.error || 'Rumble gave no usable answer.' };
-  const parsed = S.parseRumbleAnswer(answer.data);
-  if (!parsed.ok) return { error: parsed.error };
-  rumbleCache = { at: Date.now(), key: cfg.rumbleKey, parsed };
-  return { parsed };
+  } catch (e) { group = ''; }
+  if (roleCache.size > 500) roleCache.clear();
+  roleCache.set(key, { at: Date.now(), group });
+  return group;
 }
 
 // Why a command was not read: shown in the popup (the red line). One short sentence.
@@ -181,21 +164,18 @@ async function refuse(why) {
   await saveStats({ lastError: 'Not read: ' + why });
 }
 
-// Does this chatter reach the level a voice or a soundbite needs? Everyone: yes. Other levels are checked on Rumble only.
-// The badges (from the API or the chat page) are looked at first; when they are not enough and the Rumble key is
-// saved, the subscriber list and the admin name are the sure check. Returns { ok } or { ok: false, why }.
+// Does this chatter reach the level a voice or a soundbite needs? Everyone: yes. For every other level the badges in
+// the chat page count first; the relay's check of the platform's own API (owner, subscriber) is the extra check.
+// The badges from the chat page are looked at first; when they are not enough the relay's role check (if it has a
+// Rumble API key) is the extra check. Returns { ok } or { ok: false, why }.
 async function chatterReaches(cfg, msg, need, what) {
   need = S.normalizeLevel(need);
   if (need === 'everyone') return { ok: true };
   const label = S.levelName(need);
-  if (msg.platform !== 'rumble') return { ok: false, why: what + ' is for "' + label + '", and that is checked on Rumble only.' };
   if (S.levelAllows(need, S.chatterRank(msg.badges, ''))) return { ok: true };
-  if (cfg.rumbleKey) {
-    const r = await rumbleLists(cfg);
-    if (r.error) return { ok: false, why: what + ': ' + r.error };
-    if (S.levelAllows(need, S.chatterRank(msg.badges, S.rumbleGroup(r.parsed, msg.user)))) return { ok: true };
-  }
-  return { ok: false, why: (msg.user || 'This chatter') + ' is not allowed (' + what + ' is for "' + label + '")' + (cfg.rumbleKey ? '.' : '. The Rumble key in Settings makes this check sure.') };
+  const group = await relayRole(cfg, msg.platform, msg.user);
+  if (S.levelAllows(need, S.chatterRank(msg.badges, group))) return { ok: true };
+  return { ok: false, why: (msg.user || 'This chatter') + ' is not allowed (' + what + ' is for "' + label + '")' };
 }
 
 // May this command be used by this chatter? Says why when not.
@@ -316,8 +296,6 @@ function dbgStart(msg) {
   const t = { sw: SW_START, ba: msg.recvAt || Date.now(), bh: Date.now() };
   const ts = msg.ts || {};
   ['cs', 'cw', 'hv'].forEach((k) => { if (typeof ts[k] === 'number') t[k] = ts[k]; });
-  const api = apiSeen.get(S.chatterKey(msg.platform, msg.user) + '|' + S.cleanText(text));
-  if (api) { t.rc = api.rc; t.rn = api.rn; t.ra = api.ra; }
   return { n: Date.now() * 10 + (dbgCount++ % 10), t, src: msg.platform + ' page', text: text.slice(0, 60), why: 'not sent', sent: false };
 }
 function dbgMark(D, key) { if (D && D.t[key] === undefined) D.t[key] = Date.now(); }
@@ -483,61 +461,77 @@ async function checkForUpdate(force) {
 
 let chatQueue = Promise.resolve();
 
-// ---- Rumble: the Live Stream API keeps the subscriber list fresh --------------------------------
-// The chat page reader triggers the soundbites and commands. With a Rumble key saved and a Rumble chat open in
-// a tab, the API is asked every 750 ms only to keep the subscriber list and the owner name up to date (the
-// sure check for permission levels). It does not trigger anything. For the Debug timing it also notes when the
-// API first listed each message, so the page and the API can be compared.
-const RUMBLE_POLL_MS = 750;
-const rp = { running: false, lastTab: 0, okAt: 0, state: { seen: {}, primed: false } };
-// When the API first listed a message (user|text), for the Debug timing of the same message read from the page.
-const apiSeen = new Map();
+// ---- OBS addresses (SimpleVoice OBS, relay protocol 5): the relay owns them ---------------------------------
+// One global address and one per platform. The extension asks with signed calls, keeps the last list so the
+// settings and the popup can show it when the relay is not reachable, and follows the relay's global ID (the first
+// extension that connects keeps the ID it already had; "New ID" makes the relay choose a new one).
+let urlsInflight = null;
 
-async function setRumbleApiState(ok, text) {
-  try { await chrome.storage.session.set({ rumbleApi: { at: Date.now(), ok, text } }); } catch (e) { /* ignore */ }
+async function saveOverlayId(id) {
+  const cfg = await getConfig();
+  if (cfg.overlayId === id) return;
+  const { config } = await chrome.storage.local.get('config');
+  await chrome.storage.local.set({ config: Object.assign({}, S.DEFAULTS, config || {}, { overlayId: id }) });
 }
 
-function startRumblePoll() {
-  if (rp.running) return;
-  rp.running = true;
-  rumblePollLoop().catch(() => {}).then(() => { rp.running = false; rp.okAt = 0; });
+async function relaySigned(cfg, method, path, bodyObj) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const res = await S.relayFetch(await getSecret(), S.trimUrl(cfg.relayUrl) + path, Object.assign({ method, cache: 'no-store', signal: ctrl.signal },
+      bodyObj ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bodyObj) } : {}));
+    const data = await res.json().catch(() => null);
+    return { status: res.status, data };
+  } finally { clearTimeout(timer); }
 }
 
-async function rumblePollLoop() {
-  rp.state = { seen: {}, primed: false };
-  let lastText = '';
-  for (;;) {
+// Returns { ok, urls, cached, error }. urls = { global: {id,url,connected}, platforms: {rumble:{...},...}, at }.
+async function obsUrls(opts) {
+  opts = opts || {};
+  if (urlsInflight) return urlsInflight;
+  urlsInflight = (async () => {
     const cfg = await getConfig();
-    if (!cfg.enabled || !cfg.overlayId || !cfg.rumbleKey) { await setRumbleApiState(false, 'not used (no Rumble key)'); return; }
-    if (Date.now() - rp.lastTab > 90000) { await setRumbleApiState(false, 'stopped (no Rumble chat open)'); return; }
-    const t0 = Date.now();
-    const answer = await askRumble(cfg);
-    const gotAt = Date.now();
-    if (answer.data) {
-      const parsed = S.parseRumbleAnswer(answer.data);
-      if (parsed.ok) rumbleCache = { at: Date.now(), key: cfg.rumbleKey, parsed };
-      const hasStream = Array.isArray(answer.data.livestreams) && answer.data.livestreams.some((l) => l && l.chat);
-      const fresh = S.rumbleNewMessages(rp.state, answer.data);
-      if (hasStream) rp.okAt = Date.now();
-      const text = hasStream ? 'keeping the subscriber list up to date (every 0.75 s)' : 'no live stream found';
-      if (text !== lastText) { lastText = text; await setRumbleApiState(hasStream, text); }
-      else await chrome.storage.session.set({ rumbleApiTick: Date.now() }); // keeps this background script awake
-      if (dbgOn) {
-        const now = Date.now();
-        apiSeen.forEach((v, k) => { if (now - v.ra > 60000) apiSeen.delete(k); });
-        for (const m of fresh) apiSeen.set(S.chatterKey('rumble', m.user) + '|' + S.cleanText(m.text), { ra: gotAt, rc: m.createdMs || 0, rn: answer.data && Number(answer.data.now) > 0 ? Number(answer.data.now) * 1000 : 0 });
-      }
-    } else {
-      rp.okAt = 0;
-      const text = 'not working: ' + (answer.error || 'no answer');
-      if (text !== lastText) { lastText = text; await setRumbleApiState(false, text); }
-      else await chrome.storage.session.set({ rumbleApiTick: Date.now() });
+    const stored = (await chrome.storage.local.get('obsUrls')).obsUrls || null;
+    const fail = (error) => ({ ok: false, urls: stored, cached: !!stored, error });
+    if (!S.isSimpleVoice(cfg)) {
+      // VoiceStudio: one address, made here.
+      return { ok: true, urls: { at: Date.now(), global: { id: cfg.overlayId, url: cfg.overlayId ? S.overlayUrl(cfg) : '', connected: null }, platforms: {} }, cached: false, error: '' };
     }
-    const wait = RUMBLE_POLL_MS - (Date.now() - t0);
-    await new Promise((r) => setTimeout(r, wait > 50 ? wait : 50));
-  }
+    if (!(await relayReady(cfg, !!opts.force)) || !(gate.protocol >= S.RELAY_ALERTS_PROTOCOL)) {
+      return fail(gate.ok ? 'This SimpleVoice OBS is too old for the platform addresses. Update it.' : S.relayGateShort(Object.assign({ engine: cfg.engine }, gate)));
+    }
+    try {
+      let r = await relaySigned(cfg, 'GET', '/v1/alerts/urls');
+      if (r.status !== 200 || !r.data || !r.data.global) return fail('SimpleVoice OBS answered ' + r.status + '.');
+      if (opts.adopt !== false && cfg.overlayId && r.data.global.id !== cfg.overlayId) {
+        const a = await relaySigned(cfg, 'POST', '/v1/alerts/adopt', { id: cfg.overlayId });
+        if (a.status === 200 && a.data && a.data.global) r = a;
+      }
+      if (r.data.global.id !== cfg.overlayId) await saveOverlayId(r.data.global.id);
+      const urls = { at: Date.now(), global: r.data.global, platforms: r.data.platforms || {} };
+      await chrome.storage.local.set({ obsUrls: urls });
+      return { ok: true, urls, cached: false, error: '' };
+    } catch (e) {
+      return fail(e.name === 'AbortError' ? 'SimpleVoice OBS did not answer.' : 'Cannot reach SimpleVoice OBS.');
+    }
+  })().finally(() => { urlsInflight = null; });
+  return urlsInflight;
 }
 
+// "New ID": the relay makes a new address ('global' or a platform). The OBS sources that used the old one must be pasted again.
+async function obsNewId(which) {
+  const cfg = await getConfig();
+  if (!S.isSimpleVoice(cfg)) return { ok: false, error: 'Only SimpleVoice OBS makes new addresses.' };
+  if (!(await relayReady(cfg, true)) || !(gate.protocol >= S.RELAY_ALERTS_PROTOCOL)) return { ok: false, error: 'SimpleVoice OBS is not ready.' };
+  try {
+    const r = await relaySigned(cfg, 'POST', '/v1/alerts/newid', { which: String(which) });
+    if (r.status !== 200 || !r.data || !r.data.global) return { ok: false, error: (r.data && r.data.error) || 'SimpleVoice OBS answered ' + r.status + '.' };
+    if (which === 'global') await saveOverlayId(r.data.global.id);
+    const urls = { at: Date.now(), global: r.data.global, platforms: r.data.platforms || {} };
+    await chrome.storage.local.set({ obsUrls: urls });
+    return { ok: true, urls };
+  } catch (e) { return { ok: false, error: 'Cannot reach SimpleVoice OBS.' }; }
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || sender.id !== chrome.runtime.id) return false;
@@ -547,7 +541,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'chatstatus') {
     if (sender.tab) recordChatStatus(sender.tab.id, sender.frameId || 0, msg).catch(() => {});
-    if (msg.platform === 'rumble') { rp.lastTab = Date.now(); startRumblePoll(); }
     refreshSoundbites(false).catch(() => {});
     return false;
   }
@@ -575,13 +568,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     getConfig().then((cfg) => relayReady(cfg, !!msg.force)).then(() => sendResponse({ ok: true, gate }), () => sendResponse({ ok: false }));
     return true;
   }
-  if (msg.type === 'rumblecheck') {
-    // the "Test the key" button in the settings: one ask, only a short result goes back
-    getConfig().then((cfg) => { if (!cfg.rumbleKey) return { ok: false, error: 'No Rumble key is saved.' }; return askRumble(cfg).then((a) => {
-      if (!a.data) return { ok: false, error: a.error };
-      const r = S.parseRumbleAnswer(a.data);
-      return r.ok ? { ok: true, listed: r.listed, total: r.total, admin: r.admin } : { ok: false, error: r.error };
-    }); }).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+  if (msg.type === 'obsurls') {
+    obsUrls({ force: !!msg.force }).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+    return true;
+  }
+  if (msg.type === 'obsnewid') {
+    obsNewId(msg.which).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }
   if (msg.type === 'resetvoices') {
@@ -623,5 +615,11 @@ chrome.runtime.onInstalled.addListener(async () => {
   if (!cfg.overlayId) {
     cfg.overlayId = S.randomId();
     await chrome.storage.local.set({ config: cfg });
+  }
+  // 0.4.0: a Rumble API key saved by an older version has no use here any more (the relay holds the key now): remove it.
+  const stored = (await chrome.storage.local.get('config')).config;
+  if (stored && Object.prototype.hasOwnProperty.call(stored, 'rumbleKey')) {
+    delete stored.rumbleKey;
+    await chrome.storage.local.set({ config: stored });
   }
 });
