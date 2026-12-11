@@ -230,14 +230,39 @@ test('levels: the Rumble lists still count (subscriber list for Sub, the channel
   await h.chat('rumble', 'SubOne', '!sub a', []);
   assert.strictEqual(h.posts.length, 1, 'on the list, without a badge');
   await h.chat('rumble', 'SubOne', '!wh a', []);
-  assert.strictEqual(h.posts.length, 1, 'a subscriber is not a supporter');
+  assert.strictEqual(h.posts.length, 2, 'a paid subscriber is above the supporters');
   await h.chat('rumble', 'Whale', '!wh a', ['whale-yellow']);
   await h.chat('rumble', 'Whale2', '!wh b', ['whale-blue']);
-  assert.strictEqual(h.posts.length, 3, 'every whale reaches the supporter level');
+  assert.strictEqual(h.posts.length, 4, 'every whale reaches the supporter level');
+  await h.chat('rumble', 'Mo', '!own a', ['moderator']);
+  assert.strictEqual(h.posts.length, 4, 'a moderator is not the channel owner');
   await h.chat('rumble', 'Ad', '!own a', ['admin']);
-  assert.strictEqual(h.posts.length, 3, 'an admin badge is not the channel owner');
+  assert.strictEqual(h.posts.length, 5, 'the admin badge (crown) is the channel owner');
   await h.chat('rumble', 'theChannel', '!own a', []);
+  assert.strictEqual(h.posts.length, 6, 'the relay knows the owner too');
+});
+
+test('levels: a whale cannot use a command for "Subscribers and above" (the blue whale case); paid subscribers can', async () => {
+  const h = make({ mappings: [{ command: 'adolf', voice: 'anna', access: 'subs' }] });
+  await h.chat('rumble', 'BigWhale', '!adolf hi', ['whale-blue']);
+  await h.chat('rumble', 'Show', '!adolf hi', ['verified', 'whale-yellow']);
+  await h.chat('rumble', 'Gray', '!adolf hi', ['whale-gray']);
+  assert.strictEqual(h.posts.length, 0, 'no whale gets through');
+  assert.match(h.lastError(), /is for "Subscribers and above/);
+  await h.chat('rumble', 'Junk', '!adolf a', ['subscriber', 'whale-gray']);
+  await h.chat('rumble', 'Hazed', '!adolf b', ['verified', 'subscriber', 'whale-yellow']);
+  await h.chat('rumble', 'Mrs', '!adolf c', ['moderator', 'subscriber', 'whale-blue']);
+  await h.chat('rumble', 'Clear', '!adolf d', ['verified', 'admin', 'whale-blue']);
   assert.strictEqual(h.posts.length, 4);
+});
+
+test('levels: a whale cannot use a soundbite for "Subscribers and above"; a paid subscriber can', async () => {
+  const h = make({}, { clips: clipsNein });
+  h.store.local.sbLevels = { nein: 'subs' };
+  await h.chat('rumble', 'BigWhale', ':nein:', ['whale-blue']);
+  assert.strictEqual(h.posts.length, 0);
+  await h.chat('rumble', 'Junk', ':nein:', ['subscriber', 'whale-gray']);
+  assert.strictEqual(h.posts.length, 1);
 });
 
 test('levels: a soundbite can have its own level, and a level of everyone cancels the old subscriber list', async () => {
@@ -433,4 +458,39 @@ test('an update from an older version removes the Rumble key that was saved in t
   assert.strictEqual(h.store.local.config.rumbleKey, 'oldkey-oldkey-12345');
   await h.installed();
   assert.strictEqual('rumbleKey' in h.store.local.config, false);
+});
+
+// ---- chat structure: the loader result and the structure logger ----------------------------------------------
+const send = (h, msg, sender) => new Promise((r) => { const back = h.listener(msg, Object.assign({ id: 'x' }, sender || {}), r); if (back !== true) setTimeout(() => r(undefined), 50); });
+
+test('structure loader: a chat page report is kept with its tab, cleaned, and only from a tab', async () => {
+  const h = make();
+  await send(h, { type: 'structreport', platform: 'rumble', rows: 5, items: [{ part: 'name', detail: 'found' }, { part: 'roles', detail: 'UNKNOWN badge', odd: true }, { part: 'nope', detail: 'x' }] }, { tab: { id: 7 } });
+  const c = h.store.local.structCheck;
+  assert.strictEqual(c.tab, 7);
+  assert.strictEqual(c.platform, 'rumble');
+  assert.strictEqual(c.rows, 5);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(c.items)), [{ platform: 'rumble', part: 'name', detail: 'found', odd: false }, { platform: 'rumble', part: 'roles', detail: 'UNKNOWN badge', odd: true }]);
+  delete h.store.local.structCheck;
+  await send(h, { type: 'structreport', platform: 'rumble', rows: 5, items: [{ part: 'name', detail: 'found' }] });
+  assert.strictEqual(h.store.local.structCheck, undefined, 'not from a tab: not kept');
+  await send(h, { type: 'structreport', platform: 'mars', rows: 5, items: [{ part: 'name', detail: 'found' }] }, { tab: { id: 7 } });
+  assert.strictEqual(h.store.local.structCheck, undefined, 'unknown platform: not kept');
+});
+
+test('structure logger: writes only while switched on, and two pages at once both count', async () => {
+  const h = make();
+  const item = { part: 'roles', detail: 'moderator <- x', n: 2 };
+  await send(h, { type: 'structlog', platform: 'rumble', items: [item] }, { tab: { id: 1 } });
+  assert.strictEqual(h.store.local.structLog, undefined, 'off: nothing is written');
+  h.store.local.structOn = true;
+  await Promise.all([
+    send(h, { type: 'structlog', platform: 'rumble', items: [item] }, { tab: { id: 1 } }),
+    send(h, { type: 'structlog', platform: 'rumble', items: [item] }, { tab: { id: 2 } }),
+    send(h, { type: 'structlog', platform: 'kick', items: [{ part: 'name', detail: 'MISSING', odd: true }] }, { tab: { id: 3 } })
+  ]);
+  const log = h.store.local.structLog;
+  assert.strictEqual(log.length, 2);
+  assert.strictEqual(log.find((x) => x.platform === 'rumble').count, 4, 'no write lost the other');
+  assert.strictEqual(log.find((x) => x.platform === 'kick').odd, true);
 });

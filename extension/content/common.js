@@ -17,7 +17,9 @@
     /*
      * opts: {
      *   platform, containerSelector, messageSelector,
-     *   extract(el) -> { id, user, text, badges? } | null
+     *   extract(el) -> { id, user, text, badges? } | null,
+     *   probe(el) -> [{ part, detail, odd? }]   (optional: what the row looks like, for the structure loader and
+     *                                            logger; never used to decide anything)
      * }
      */
     start: function (opts) {
@@ -70,6 +72,70 @@
         while ((m = re.exec(text))) { if (emoteNames[m[1].toLowerCase()]) return true; }
         return false;
       }
+      // ---- chat structure (Settings: Commands > Chat structure loader, and Debug > Structure logger) ----
+      // probe() describes a row: where the name, message, roles and time are. Once per page a short report goes to the
+      // extension (the loader waits for it); while the structure logger is on, the findings are counted and sent every
+      // 30 seconds. This only describes the page: it never changes what is read or who may use what. No names.
+      var STRUCT_REPORT_ROWS = 5, STRUCT_FLUSH_MS = 30000, STRUCT_FIRST_ROWS = 30;
+      var structOn = false;
+      var structProbed = new WeakSet();
+      var structCounts = {};   // part|odd|detail -> times seen since the last flush (only while the logger is on)
+      var structReport = { rows: 0, sent: false, seen: {}, started: Date.now() };
+      var structLastFlush = Date.now();
+      try {
+        chrome.storage.local.get('structOn', function (r) { structOn = !!(r && r.structOn); });
+        chrome.storage.onChanged.addListener(function (ch, area) {
+          if (area === 'local' && ch.structOn) structOn = !!ch.structOn.newValue;
+        });
+      } catch (e) { /* extension reloaded */ }
+      function structSendReport() {
+        if (structReport.sent || !structReport.rows) return;
+        structReport.sent = true;
+        var items = Object.keys(structReport.seen).map(function (k) { return structReport.seen[k]; });
+        safeSend({ type: 'structreport', platform: opts.platform, rows: structReport.rows, items: items.slice(0, 200) });
+      }
+      function structFlush() {
+        var keys = Object.keys(structCounts);
+        if (!keys.length) return;
+        var items = keys.slice(0, 200).map(function (k) { return structCounts[k]; });
+        structCounts = {};
+        safeSend({ type: 'structlog', platform: opts.platform, items: items });
+      }
+      function structRow(el) {
+        if (!opts.probe || (!structOn && structReport.sent) || structProbed.has(el)) return;
+        structProbed.add(el);
+        var items;
+        try { items = opts.probe(el) || []; } catch (e) { return; }
+        structReport.rows++;
+        items.forEach(function (it) {
+          if (!it || !it.part || !it.detail) return;
+          var key = it.part + '|' + (it.odd ? 1 : 0) + '|' + it.detail;
+          if (!structReport.sent && !structReport.seen[key]) structReport.seen[key] = { part: it.part, detail: it.detail, odd: !!it.odd };
+          if (structOn) {
+            if (structCounts[key]) structCounts[key].n++;
+            else structCounts[key] = { part: it.part, detail: it.detail, odd: !!it.odd, n: 1 };
+          }
+        });
+        if (structReport.rows >= STRUCT_REPORT_ROWS) structSendReport();
+      }
+      function structAdded(mutations) {
+        if (!opts.probe || (!structOn && structReport.sent)) return;
+        for (var i = 0; i < mutations.length; i++) {
+          var added = mutations[i].addedNodes;
+          for (var j = 0; j < added.length; j++) {
+            var node = added[j];
+            if (node.nodeType !== 1) continue;
+            if (node.matches && node.matches(opts.messageSelector)) structRow(node);
+            else if (node.querySelectorAll) structExisting(node);
+          }
+        }
+      }
+      function structExisting(box) {
+        if (!opts.probe || !box) return;
+        var rows = box.querySelectorAll(opts.messageSelector);
+        for (var i = Math.max(0, rows.length - STRUCT_FIRST_ROWS); i < rows.length; i++) structRow(rows[i]);
+      }
+
       var seenCount = 0;   // live chat messages noticed (any message, not only commands)
       var lastCommand = '';
 
@@ -96,6 +162,7 @@
           pending.delete(el);
           var info;
           try { info = opts.extract(el); } catch (e) { info = null; }
+          try { structRow(el); } catch (e) { /* only a description of the page */ }
           if (!info || !info.text) return;
           var sig = sigOf(info);
           if (elSig.get(el) === sig) return;
@@ -135,7 +202,11 @@
       }
 
       function onMutations(mutations) {
-        if (Date.now() - boundAt < GRACE_MS) return;
+        if (Date.now() - boundAt < GRACE_MS) {
+          // the chat history that loads at the start is not read, but it shows the structure of the rows
+          try { structAdded(mutations); } catch (e) { /* only a description of the page */ }
+          return;
+        }
         for (var i = 0; i < mutations.length; i++) {
           if (opts.watchInside) {
             // Some chats (Kick) reuse a row for a new message instead of adding a new one.
@@ -172,6 +243,7 @@
           firstBind = false;
           observer = new MutationObserver(onMutations);
           observer.observe(bound, { childList: true, subtree: true, characterData: !!opts.watchInside });
+          try { structExisting(bound); } catch (e) { /* only a description of the page */ }
         }
         report();
       }
@@ -187,6 +259,12 @@
       }, POLL_MS));
 
       timers.push(setInterval(function () { if (!dead) report(); }, HEARTBEAT_MS));
+      timers.push(setInterval(function () {
+        if (dead) return;
+        // a quiet chat: send what was seen so far after 20 seconds
+        if (!structReport.sent && structReport.rows && Date.now() - structReport.started > 20000) structSendReport();
+        if (structOn && Date.now() - structLastFlush >= STRUCT_FLUSH_MS) { structLastFlush = Date.now(); structFlush(); }
+      }, 10000));
       // for the platform scripts: is this emote name one that has a sound clip?
       opts.isEmote = function (name) { return !!emoteNames[String(name || '').replace(/:/g, '').toLowerCase()]; };
       report();

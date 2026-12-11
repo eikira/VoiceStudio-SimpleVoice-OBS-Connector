@@ -147,7 +147,7 @@
       value: m.voice || '', fallbackName: m.voiceName || '', placeholder: 'voice name / profile ID',
       blankLabel: '- choose a voice -', source: function () { return voices; }
     });
-    // Who may use it: a level (everyone, subscribers, supporters, moderators, admin, channel owner), checked on Rumble.
+    // Who may use it: a level (everyone, supporters, subscribers, moderators, channel owner), see LEVELS in lib/shared.js.
     var who = document.createElement('select');
     who.className = 'who';
     S.LEVELS.forEach(function (l) {
@@ -175,14 +175,15 @@
     return row;
   }
 
-  // A level other than "Everyone" works from the badges in the chat; the relay's Rumble API adds the sure check.
+  // A level other than "Everyone" works from the badges in the chat; the relay's role check is the extra check.
+  var WHO_NOTE = 'Uses the badges in the chat. The relay\'s platform connection (if set up) is the extra check.';
   function syncWho() {
     document.querySelectorAll('#mappings .row').forEach(function (r) {
       var sel = r.querySelector('select.who');
       var st = r.querySelector('.rowStatus');
       if (sel.value !== 'everyone') {
-        if (st.className.indexOf('bad') === -1) { st.className = 'rowStatus muted'; st.textContent = 'Uses the badges in the chat. The relay\'s Rumble API (highly recommended) makes this check sure.'; }
-      } else if (/Rumble API/.test(st.textContent)) { st.className = 'rowStatus muted'; st.textContent = ''; }
+        if (st.className.indexOf('bad') === -1) { st.className = 'rowStatus muted'; st.textContent = WHO_NOTE; }
+      } else if (st.textContent === WHO_NOTE) { st.className = 'rowStatus muted'; st.textContent = ''; }
     });
   }
 
@@ -1136,6 +1137,70 @@
     chrome.tabs.remove(tab).catch(function () {});
   });
 
+  // ---- Commands > Chat structure loader: is the name, the message and the roles still where the readers look? ----
+  // It never changes permissions: the roles stay as the code knows them. "Load" can only check Rumble (its page
+  // source holds the script that draws the rows); "Open in a tab" checks the real rows on every platform.
+  var PART_NAMES = { name: 'name', message: 'message', roles: 'roles', time: 'time', row: 'rows' };
+  function structSourceOrExplain() {
+    var src = S.chatSource($('structUrl').value);
+    if (!src.url) { setStatus($('structStatus'), 'Paste the full address of the stream or of its chat popout (Rumble, YouTube, Twitch or Kick).', 'bad'); return null; }
+    return src;
+  }
+  $('structLoad').addEventListener('click', function () {
+    var src = structSourceOrExplain();
+    if (!src) return;
+    if (src.platform !== 'rumble') { setStatus($('structStatus'), 'The page source of ' + src.platform + ' does not show how chat rows are built. Click "Open in a tab".', 'muted'); return; }
+    setStatus($('structStatus'), 'Reading the chat page...', 'muted');
+    fetch(src.url, { credentials: 'include', cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('The site answered ' + res.status);
+      return res.text();
+    }).then(function (html) {
+      var r = S.structSourceCheck(src.platform, html);
+      if (!r.found.length) throw new Error('no chat on this page');
+      if (!r.missing.length) setStatus($('structStatus'), 'Rumble: the page still builds chat rows with the name, the message and the roles where the extension reads them. For the real rows, click "Open in a tab".', 'good');
+      else setStatus($('structStatus'), 'Rumble: not found in the page: ' + r.missing.map(function (m) { return m.mark; }).join(', ') + '. Rumble may have changed its chat. Click "Open in a tab" to check the real rows.', 'bad');
+    }).catch(function (e) {
+      setStatus($('structStatus'), 'Could not read the chat page (' + (e && e.message ? e.message : 'no answer') + '). Make sure it is the full, correct address. If the site refuses (a security check), click "Open in a tab".', 'bad');
+    });
+  });
+  var structWait = null;
+  function structSummary(c) {
+    var by = {};
+    c.items.forEach(function (it) { (by[it.part] = by[it.part] || []).push(it); });
+    var odd = c.items.filter(function (it) { return it.odd; });
+    var parts = ['name', 'message', 'roles', 'time'].map(function (p) {
+      var list = by[p] || [];
+      if (!list.length) return PART_NAMES[p] + ' not checked';
+      return PART_NAMES[p] + (list.some(function (it) { return it.odd; }) ? ' UNEXPECTED' : ' ok');
+    });
+    var text = c.platform + ', ' + c.rows + ' rows: ' + parts.join(', ') + '.';
+    if (odd.length) text += ' Unexpected: ' + odd.slice(0, 3).map(function (it) { return it.detail; }).join('; ') + (odd.length > 3 ? ' (and ' + (odd.length - 3) + ' more; switch on the structure logger in Debug to keep them all).' : '.');
+    else text += ' Everything is where the extension expects it.';
+    setStatus($('structStatus'), text, odd.length ? 'bad' : 'good');
+  }
+  $('structOpen').addEventListener('click', function () {
+    var src = structSourceOrExplain();
+    if (!src) return;
+    if (structWait) { clearTimeout(structWait.timer); structWait = null; }
+    var started = Date.now();
+    chrome.tabs.create({ url: src.url, active: true }).then(function (tab) {
+      setStatus($('structStatus'), 'A tab was opened. If the site asks you to confirm that you are human, do it there. The rows are checked once the chat has shown some messages (about 20 seconds); the tab closes by itself then.', 'muted');
+      structWait = { tab: tab.id, started: started, timer: setTimeout(function () {
+        structWait = null;
+        setStatus($('structStatus'), 'Nothing arrived yet. The chat needs to show some messages, so the stream must be live or have a chat replay. Finish any check in the tab, then click "Open in a tab" again.', 'bad');
+      }, 180000) };
+    }).catch(function (e) { setStatus($('structStatus'), 'Could not open a tab: ' + (e && e.message ? e.message : 'no answer'), 'bad'); });
+  });
+  chrome.storage.onChanged.addListener(function (changes, area) {
+    var c = area === 'local' && changes.structCheck && changes.structCheck.newValue;
+    if (!c || !structWait || c.tab !== structWait.tab || c.at < structWait.started) return;
+    clearTimeout(structWait.timer);
+    var tab = structWait.tab;
+    structWait = null;
+    structSummary(c);
+    chrome.tabs.remove(tab).catch(function () {});
+  });
+
   $('sbAdd').addEventListener('click', function () {
     var relay = relayUrlValue();
     var file = $('sbFile').files[0];
@@ -1321,6 +1386,39 @@
     });
   });
   $('checkRelay').addEventListener('click', function () { checkPairing(); });
+
+  // ---- Debug > Structure logger: takes effect at once (no Save) ----------------------------------------------
+  chrome.storage.local.get(['structOn', 'struct30']).then(function (r) {
+    $('structOn').checked = !!r.structOn;
+    $('struct30').checked = r.struct30 !== false;
+  });
+  $('structOn').addEventListener('change', function () {
+    chrome.storage.local.set({ structOn: $('structOn').checked });
+    setStatus($('structLogStatus'), $('structOn').checked ? 'On. Open a chat; the findings are written down every 30 seconds.' : 'Off. What was written down stays until Clear.', 'muted');
+  });
+  $('struct30').addEventListener('change', function () {
+    chrome.storage.local.set({ struct30: $('struct30').checked });
+    setStatus($('structLogStatus'), $('struct30').checked ? 'Entries not seen for 30 days are dropped.' : 'Entries are kept until Clear (at most ' + S.STRUCT_MAX + ').', 'muted');
+  });
+  $('structExport').addEventListener('click', function () {
+    chrome.storage.local.get(['structLog', 'struct30']).then(function (r) {
+      var list = r.structLog || [];
+      if (r.struct30 !== false) list = list.filter(function (x) { return Date.now() - (x.last || 0) <= S.STRUCT_KEEP_MS; });
+      var text = S.structLogText({ 'Extension': chrome.runtime.getManifest().version, 'Exported at': new Date().toISOString(),
+        'Kept': r.struct30 !== false ? 'last 30 days' : 'until cleared' }, list);
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text + '\n'], { type: 'text/plain' }));
+      a.download = 'chat-structure-log-' + new Date().toISOString().slice(0, 10) + '.txt';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+      setStatus($('structLogStatus'), list.length ? 'Exported ' + list.length + ' entries.' : 'Exported (the log is empty).', 'good');
+    });
+  });
+  $('structClear').addEventListener('click', function () {
+    chrome.storage.local.remove('structLog').then(function () { setStatus($('structLogStatus'), 'Structure log cleared.', 'muted'); });
+  });
 
   // ---- Debug timing (test build) ------------------------------------------------------------
   chrome.storage.local.get('dbgOn').then(function (r) { $('dbgOn').checked = !!r.dbgOn; });

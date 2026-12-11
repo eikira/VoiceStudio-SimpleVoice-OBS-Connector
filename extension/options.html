@@ -20,7 +20,7 @@
   <a class="nav" href="#behavior" data-page="behavior">5. Behavior</a>
   <a class="nav" href="#updates" data-page="updates">6. Updates</a>
   <a class="nav" href="#backup" data-page="backup">7. Backup</a>
-  <a class="nav" href="#debug" data-page="debug">Debug timing</a>
+  <a class="nav" href="#debug" data-page="debug">Debug</a>
   <div class="spacer"></div>
   <button type="button" id="theme"></button>
 </nav>
@@ -82,7 +82,7 @@
 </section>
 <section class="page" id="commands" hidden>
   <div class="head"><div><h1>2. Commands and voices</h1></div></div>
-  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="cmds">Commands</a><a href="#" role="tab" data-tab="addvoice">Add a voice</a><a href="#" role="tab" class="svOnly " data-tab="loader">Chat address loader</a></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="cmds">Commands</a><a href="#" role="tab" data-tab="addvoice">Add a voice</a><a href="#" role="tab" class="svOnly " data-tab="loader">Chat structure loader</a></div>
   <div class="pane " data-pane="cmds">
 
         <p class="engNow">Showing the setup for <b class="engName">VoiceStudio</b>. Each program keeps its own.</p>
@@ -108,7 +108,7 @@
     <p class="note">Test plays a sample in OBS.</p>
     <div class="status" id="voiceStatus"></div>
     <h3 style="margin:14px 0 4px;font-size:14px">Who may use a voice</h3>
-    <details class="info"><summary>Info</summary><div class="lines"><div>Each voice has a <b>level</b>: everyone, subscribers, Rumble supporters (gray, yellow or blue whale), moderators, admins or only the channel owner.</div><div>Someone who reaches a level also reaches every level below it.</div><div>This is checked on <b>Rumble only</b> (other platforms are refused for anything but "Everyone").</div><div>The supporter level is sitewide: they show what a person gave to Rumble in total, not to this channel. A Locals supporter counts as a Sub.</div><div>"Admin" is also Rumble's own staff; "channel owner" is the account of the stream.</div><div>The levels come from the badges the chat page shows. <b>As an extra check</b> the relay can ask Rumble itself (subscriber list and channel owner) when you connect the Rumble API on the relay's Rumble page. That is highly recommended for better functionality; the key stays in the relay and this extension never sees it.</div><div>If a command is not read, the popup says why.</div></div></details>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Each voice has a <b>level</b>: everyone, Rumble supporters (gray, yellow or blue whale), subscribers, moderators, or only the channel owner (admin).</div><div>Someone who reaches a level also reaches every level below it.</div><div>Badges are read on <b>Rumble only</b>. On the other platforms only the relay's check (below) can give a level above "Everyone".</div><div>The supporter level is sitewide: a whale shows what a person gave to Rumble in total, not to this channel, so a whale is <b>not</b> a subscriber. Subscribers pay this channel: a channel subscription or a Locals supporter (diamond).</div><div>The admin badge (crown) is the channel owner level, the highest.</div><div>The levels come from the badges the chat page shows. <b>As an extra check</b> the relay can ask Rumble itself (subscriber list and channel owner) when you connect the Rumble API on the relay's Rumble page. That is highly recommended for better functionality; the key stays in the relay and this extension never sees it.</div><div>If a command is not read, the popup says why.</div></div></details>
   </div>
   <div class="pane" hidden data-pane="addvoice">
     
@@ -130,12 +130,10 @@
     
   </div>
   <div class="pane svOnly" hidden data-pane="loader">
-
-    <label for="chatUrl">Stream/Chat address Loader (optional)</label>
-    <div class="row-line"><input type="text" id="chatUrl" placeholder="https://rumble.com/chat/popup/...  or  https://www.youtube.com/watch?v=..." spellcheck="false"><button id="loadEmotes">Load emotes</button><button id="openEmotes" title="Opens the address in a new tab and reads the emotes from it. Use this when the site shows a security check or refuses.">Open in a tab</button></div>
-    <div class="plainLines">Loads what is needed for permission roles and emotes.</div>
-    <details class="info"><summary>Info</summary><div class="lines"><div><b>Rumble and YouTube:</b> paste the <b>full address</b> of a stream (or of its chat popout) to list its emotes.</div><div><b>Rumble</b> shows the channel name and the subscriber-only emotes.</div><div><b>Twitch and Kick</b> give no emote list to a browser extension without a login, so type the emote name yourself in section 3.</div></div></details>
-    <div class="status" id="emoteStatus"></div>
+    <label for="structUrl">Chat structure loader: stream or chat address</label>
+    <div class="row-line"><input type="text" id="structUrl" placeholder="https://rumble.com/chat/popup/...  or  https://www.youtube.com/watch?v=..." spellcheck="false"><button id="structLoad">Load</button><button id="structOpen" title="Opens the address in a new tab and checks the chat rows in it. Use this when Load cannot check the page, or the site shows a security check.">Open in a tab</button></div>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Checks that the chat page still shows the <b>name</b>, the <b>message</b> and the <b>roles</b> where the extension reads them, and whether a time is on the rows.</div><div><b>Load</b> reads the page source (Rumble only: the rows themselves are drawn later by the page). <b>Open in a tab</b> watches the real chat rows; the tab closes by itself.</div><div>Who may use a voice or a soundbite is never changed by this: the roles stay as the extension knows them. Anything unexpected is reported here and, when switched on, kept by the structure logger (Debug).</div></div></details>
+    <div class="status" id="structStatus"></div>
   </div>
 </section>
 <section class="page" id="soundbites" hidden>
@@ -144,8 +142,10 @@
   <div class="plainLines" id="sbWhy" hidden>Soundbites are not available with VoiceStudio. They only exist in SimpleVoice OBS, which this setup does not use now.</div>
   <fieldset id="sbSet">
   <div class="pane" data-pane="add">
-
-    <details class="info"><summary>Info</summary><div class="lines"><div>Pick the emote, choose a sound and send it to SimpleVoice OBS, even when it runs on another computer.</div><div>Adding an emote that already is a soundbite replaces its sound.</div></div></details>
+    <label for="chatUrl">Emote loader: stream or chat address (optional)</label>
+    <div class="row-line"><input type="text" id="chatUrl" placeholder="https://rumble.com/chat/popup/...  or  https://www.youtube.com/watch?v=..." spellcheck="false"><button id="loadEmotes">Load emotes</button><button id="openEmotes" title="Opens the address in a new tab and reads the emotes from it. Use this when the site shows a security check or refuses.">Open in a tab</button></div>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Pick the emote, choose a sound and send it to SimpleVoice OBS, even when it runs on another computer.</div><div>Adding an emote that already is a soundbite replaces its sound.</div><div><b>Rumble and YouTube:</b> paste the <b>full address</b> of a stream (or of its chat popout) to list its emotes.</div><div><b>Rumble</b> shows the channel name and the subscriber-only emotes.</div><div><b>Twitch and Kick</b> give no emote list to a browser extension without a login, so type the emote name yourself below.</div><div>An emote that is for subscribers only gets the level <b>Subscribers and above</b> when it is added from this list. You can change the level under <b>Who may use a soundbite</b>.</div></div></details>
+    <div class="status" id="emoteStatus"></div>
     <div id="emoteBox">
       <div id="emotePick" hidden>
         <p style="margin:8px 0 4px"><b>Channel:</b> <span id="emoteChannel"></span></p>
@@ -288,8 +288,9 @@
   </div>
 </section>
 <section class="page" id="debug" hidden>
-  <div class="head"><div><h1>Debug timing</h1></div></div>
-  <div class="pane " data-pane="all">
+  <div class="head"><div><h1>Debug</h1></div></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="timing">Timing</a><a href="#" role="tab" data-tab="structure">Structure logger</a></div>
+  <div class="pane " data-pane="timing">
 
         <label class="inline"><input type="checkbox" id="dbgOn"> Measure every emote and command</label>
     <details class="info"><summary>Info</summary><div class="lines"><div>Writes down the time of each step, from the chat to the first sound.</div><div>Needs relay 0.1.5 or newer (SimpleVoice OBS 1.1.0 or newer) for the steps after the relay.</div><div>Takes effect at once, no Save needed. Switch it off when you are done.</div><div>The log holds the last 200 messages and no names.</div></div></details>
@@ -299,6 +300,16 @@
     </div>
     <div class="status" id="dbgStatus"></div>
     <textarea id="dbgText" rows="8" readonly style="width:100%;margin-top:8px;font-family:monospace;font-size:12px" placeholder="The log appears here after Copy log."></textarea>
+  </div>
+  <div class="pane" hidden data-pane="structure">
+    <label class="inline"><input type="checkbox" id="structOn"> Log the chat structure</label>
+    <label class="inline"><input type="checkbox" id="struct30"> Only the last 30 days</label>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Writes down, per platform, where the chat readers find the <b>name</b>, the <b>message</b>, the <b>roles</b> and the <b>time</b>, every badge they see, and anything that goes against what the extension expects (marked with <b>!</b> in the export).</div><div>A finding seen again only counts up, so streams over days and weeks stay small. No chat names are kept.</div><div>It never changes who may use a voice or a soundbite.</div><div>Takes effect at once, no Save needed. The chat pages report every 30 seconds.</div></div></details>
+    <div class="toolbar">
+      <button id="structExport">Export</button>
+      <button id="structClear">Clear</button>
+    </div>
+    <div class="status" id="structLogStatus"></div>
   </div>
 </section>
   <div class="savebar" id="savebar"><button class="primary" id="save">Save</button><span class="status" id="saveStatus"></span></div>

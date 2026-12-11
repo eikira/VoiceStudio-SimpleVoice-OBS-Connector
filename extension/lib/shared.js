@@ -621,25 +621,29 @@
   }
 
   // ---- permission levels: who may use a voice or a soundbite --------------------------------------
-  // A ladder: someone who reaches a level also reaches every level below it. 'subs' keeps the name it had
-  // when it was the only restriction. 'supporter' covers every Rumble whale rank (gray, yellow, blue): it is sitewide
-  // (what the person gave to Rumble in total, not to this channel). Admin is also Rumble's own staff; the channel
-  // owner is found by name.
+  // A ladder: someone who reaches a level also reaches every level below it.
+  //   everyone   anybody in the chat
+  //   supporter  any Rumble whale (gray, yellow, blue): it is sitewide, at least 1 USD given anywhere on Rumble,
+  //              not to this channel, so it sits BELOW the paid channel subscribers
+  //   subs       a paid subscription of this channel: a Rumble subscriber or a Locals supporter (diamond badge)
+  //   moderator  a moderator of the channel
+  //   owner      the channel owner (Rumble's "admin" badge, the crown; on the other platforms the owner the relay knows)
   var LEVELS = [
     { id: 'everyone', label: 'Everyone' },
-    { id: 'subs', label: 'Subscribers and above' },
     { id: 'supporter', label: 'Rumble supporters and above (any whale, sitewide)' },
+    { id: 'subs', label: 'Subscribers and above (paid: channel subscription or Locals)' },
     { id: 'moderator', label: 'Moderators and above' },
-    { id: 'admin', label: 'Admins and above' },
-    { id: 'owner', label: 'Only the channel owner' }
+    { id: 'owner', label: 'Only the channel owner (admin)' }
   ];
   function levelRank(id) {
     for (var i = 0; i < LEVELS.length; i++) if (LEVELS[i].id === id) return i;
     return 0;
   }
-  // the two old whale levels (yellow, blue) became one: a saved voice or soundbite with them now says 'supporter'
+  // Older saved levels: the two old whale levels (yellow, blue) became 'supporter'; "Admins and above" became the
+  // channel owner level (on Rumble the admin badge is the channel owner).
   function normalizeLevel(v) {
     if (v === 'supporter-plus' || v === 'supporter-plus-plus') return 'supporter';
+    if (v === 'admin') return 'owner';
     return LEVELS[levelRank(v)].id === v ? v : 'everyone';
   }
   function levelName(id) { return LEVELS[levelRank(id)].label; }
@@ -667,23 +671,25 @@
     } catch (e) { return null; }
   }
 
-  // The level a list of badges shows (API names like "whale-blue" or the names read from the chat page).
+  // The level a list of badges shows (API names like "whale-blue" or the names read from the chat page). A whale is only
+  // a supporter: it never counts as a subscriber. The Locals words are checked before the supporter words, because a
+  // Locals supporter ("locals_supporter") is a paid subscriber.
   function badgeLevel(badges) {
     var best = 0;
     (badges || []).forEach(function (b) {
       var t = String(b).toLowerCase(), r = 0;
-      if (t.indexOf('admin') !== -1) r = 4;
-      else if (t.indexOf('moderator') !== -1) r = 3;
-      else if (t.indexOf('locals') !== -1) r = 1; // a Locals supporter counts as a Sub (checked before the supporter words below)
-      else if (t.indexOf('whale') !== -1 || t.indexOf('supporter') !== -1) r = 2;
-      else if (t.indexOf('subscriber') !== -1 || t === 'sub' || t.indexOf('recurring_subscription') !== -1) r = 1;
+      if (t.indexOf('admin') !== -1) r = levelRank('owner');
+      else if (t.indexOf('moderator') !== -1) r = levelRank('moderator');
+      else if (t.indexOf('locals') !== -1) r = levelRank('subs');
+      else if (t.indexOf('subscriber') !== -1 || t === 'sub' || t.indexOf('recurring_subscription') !== -1) r = levelRank('subs');
+      else if (t.indexOf('whale') !== -1 || t.indexOf('supporter') !== -1) r = levelRank('supporter');
       if (r > best) best = r;
     });
     return best;
   }
-  // The highest level found, from the badges and from Rumble's lists ('admin' there is the channel's own account).
+  // The highest level found, from the badges and from the relay's role check ('admin' there is the channel's own account).
   function chatterRank(badges, group) {
-    return Math.max(badgeLevel(badges), group === 'admin' ? 5 : group === 'subscriber' ? 1 : 0);
+    return Math.max(badgeLevel(badges), group === 'admin' ? levelRank('owner') : group === 'subscriber' ? levelRank('subs') : 0);
   }
   function levelAllows(need, rank) { return rank >= levelRank(need); }
   // Soundbite levels by lower-case name: the old "subscribers only" list plus the per-clip levels.
@@ -970,6 +976,95 @@
     return out.join('\n');
   }
 
+
+  // ---- chat structure: the loader on the Commands page and the structure logger (Debug) ---------------------------
+  // The reader's rules (where the name, the message and the roles are) stay fixed in the platform scripts. The loader
+  // checks a chat page against them and the logger writes down, per platform, what the reader finds and anything that
+  // goes against what the code expects. Nothing here changes who may use a voice or a soundbite. No chat names are kept.
+  var STRUCT_KEEP_MS = 30 * 24 * 3600 * 1000; // "only the last 30 days"
+  var STRUCT_MAX = 500;                       // different entries at most (a repeat only counts up)
+  var STRUCT_PARTS = ['name', 'message', 'roles', 'time', 'row'];
+
+  // The address to read the chat structure from: like emoteSource, but every platform has a page (the reader runs on it).
+  function chatSource(text) {
+    var u;
+    try { u = new URL(String(text || '').trim()); } catch (e) { return { platform: '', url: '' }; }
+    if (u.protocol !== 'https:') return { platform: '', url: '' };
+    var h = u.hostname.toLowerCase().replace(/^(www|m|studio)\./, '');
+    if (h === 'twitch.tv') return { platform: 'twitch', url: u.href };
+    if (h === 'kick.com') return { platform: 'kick', url: u.href };
+    return emoteSource(text);
+  }
+
+  // One entry of the structure log, cleaned: platform, part (name, message, roles, time, row), what was found.
+  function structEntry(e) {
+    if (!e || typeof e !== 'object') return null;
+    var platform = String(e.platform || '');
+    var part = String(e.part || '');
+    var detail = String(e.detail || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
+    if (!/^(rumble|twitch|youtube|kick)$/.test(platform) || STRUCT_PARTS.indexOf(part) === -1 || !detail) return null;
+    return { platform: platform, part: part, detail: detail, odd: !!e.odd };
+  }
+
+  // Adds findings to the log. The same finding again only counts up and moves its "last seen". With keep30 the entries
+  // not seen for 30 days are dropped. At most STRUCT_MAX different entries (the ones not seen for the longest go first).
+  function structLogAdd(list, items, now, keep30) {
+    var out = (Array.isArray(list) ? list : []).filter(function (x) { return x && typeof x === 'object' && x.platform && x.part; });
+    (Array.isArray(items) ? items : []).forEach(function (raw) {
+      var e = structEntry(raw);
+      if (!e) return;
+      var hit = null;
+      for (var i = 0; i < out.length; i++) {
+        if (out[i].platform === e.platform && out[i].part === e.part && out[i].detail === e.detail) { hit = out[i]; break; }
+      }
+      var n = Math.max(1, Math.min(100000, Math.floor(Number(raw.n) || 1))); // how often it was seen since the last report
+      if (hit) { hit.count = (hit.count || 1) + n; hit.last = now; }
+      else out.push({ platform: e.platform, part: e.part, detail: e.detail, odd: e.odd, count: n, first: now, last: now });
+    });
+    if (keep30) out = out.filter(function (x) { return now - (x.last || 0) <= STRUCT_KEEP_MS; });
+    if (out.length > STRUCT_MAX) {
+      out.sort(function (a, b) { return (b.last || 0) - (a.last || 0); });
+      out = out.slice(0, STRUCT_MAX);
+    }
+    return out;
+  }
+
+  // The log as text, per platform and part. "!" marks a finding that goes against what the code expects.
+  function structLogText(head, list) {
+    var lines = [];
+    Object.keys(head || {}).forEach(function (k) { lines.push(k + ': ' + head[k]); });
+    var rows = (Array.isArray(list) ? list : []).slice();
+    if (!rows.length) { lines.push('', 'The structure log is empty.'); return lines.join('\n'); }
+    var day = function (ms) { return new Date(ms).toISOString().slice(0, 16).replace('T', ' '); };
+    ['rumble', 'youtube', 'twitch', 'kick'].forEach(function (p) {
+      var mine = rows.filter(function (x) { return x.platform === p; });
+      if (!mine.length) return;
+      lines.push('', '== ' + p);
+      STRUCT_PARTS.forEach(function (part) {
+        mine.filter(function (x) { return x.part === part; }).sort(function (a, b) { return (b.count || 0) - (a.count || 0); }).forEach(function (x) {
+          lines.push((x.odd ? '! ' : '  ') + part + ': ' + x.detail + '  (' + (x.count || 1) + 'x, first ' + day(x.first || 0) + ', last ' + day(x.last || 0) + ' UTC)');
+        });
+      });
+    });
+    return lines.join('\n');
+  }
+
+  // "Load" on the Commands page: the page source has no chat rows (they are drawn later by the page's script), but
+  // on Rumble the script that draws them is in the source. It must still name what the reader looks for.
+  var RUMBLE_STRUCT_MARKS = [
+    { part: 'row', mark: 'chat-history--row' },
+    { part: 'name', mark: 'chat-history--username' },
+    { part: 'message', mark: 'chat-history--message' },
+    { part: 'roles', mark: 'chat-history--badges-wrapper' },
+    { part: 'roles', mark: 'chat-history--subscribed' }
+  ];
+  function structSourceCheck(platform, html) {
+    if (platform !== 'rumble') return { checked: false, found: [], missing: [] };
+    var text = String(html || ''), found = [], missing = [];
+    RUMBLE_STRUCT_MARKS.forEach(function (m) { (text.indexOf(m.mark) !== -1 ? found : missing).push(m); });
+    return { checked: true, found: found, missing: missing };
+  }
+
   var api = {
     debugMerge: debugMerge,
     formatDebugLog: formatDebugLog,
@@ -1047,6 +1142,14 @@
     permissionPattern: permissionPattern,
     soundbiteNameOk: soundbiteNameOk,
     emoteSource: emoteSource,
+    chatSource: chatSource,
+    STRUCT_PARTS: STRUCT_PARTS,
+    STRUCT_KEEP_MS: STRUCT_KEEP_MS,
+    STRUCT_MAX: STRUCT_MAX,
+    structEntry: structEntry,
+    structLogAdd: structLogAdd,
+    structLogText: structLogText,
+    structSourceCheck: structSourceCheck,
     parseYouTubeEmoji: parseYouTubeEmoji,
     parseEmoteGroups: parseEmoteGroups,
     isValidHttpUrl: isValidHttpUrl

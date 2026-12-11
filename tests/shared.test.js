@@ -421,8 +421,8 @@ test('roles: the relay answer becomes a group; the extension has no Rumble key a
   assert.strictEqual(S.roleGroup({ known: true, subscriber: false, owner: false }), '');
   assert.strictEqual(S.roleGroup({ known: false, subscriber: true, owner: true }), '', 'unknown means not verified');
   assert.strictEqual(S.roleGroup(null), '');
-  assert.strictEqual(S.chatterRank([], S.roleGroup({ known: true, subscriber: true })), 1);
-  assert.strictEqual(S.chatterRank([], S.roleGroup({ known: true, owner: true })), 5);
+  assert.strictEqual(S.chatterRank([], S.roleGroup({ known: true, subscriber: true })), S.levelRank('subs'));
+  assert.strictEqual(S.chatterRank([], S.roleGroup({ known: true, owner: true })), S.levelRank('owner'));
   for (const gone of ['RUMBLE_API', 'cleanRumbleKey', 'parseRumbleAnswer', 'rumbleGroup', 'rumbleNewMessages']) assert.strictEqual(S[gone], undefined, gone);
   assert.strictEqual('rumbleKey' in S.DEFAULTS, false);
   const doc = S.buildExport(Object.assign({}, S.DEFAULTS, { overlayId: 'abcdefgh1234', rumbleKey: 'abcdEFGH1234' }), '0.4.0');
@@ -539,21 +539,25 @@ test('soundbiteNameOk: letters, digits, - and _, and the r+ of Rumble emotes, li
 });
 
 test('levels: the ladder, the names of the badges and the soundbite levels', () => {
-  assert.deepStrictEqual(S.LEVELS.map((l) => l.id), ['everyone', 'subs', 'supporter', 'moderator', 'admin', 'owner']);
+  assert.deepStrictEqual(S.LEVELS.map((l) => l.id), ['everyone', 'supporter', 'subs', 'moderator', 'owner'], 'a whale (supporter) sits below the paid subscribers');
+  assert.strictEqual(S.normalizeLevel('admin'), 'owner', 'the old "Admins and above" is the channel owner level now');
+  assert.strictEqual(S.normalizeLevel('owner'), 'owner');
   assert.strictEqual(S.normalizeLevel('supporter-plus'), 'supporter', 'the old yellow level is the supporter level now');
   assert.strictEqual(S.normalizeLevel('supporter-plus-plus'), 'supporter', 'the old blue level is the supporter level now');
   assert.strictEqual(S.normalizeLevel('subs'), 'subs');
   assert.strictEqual(S.normalizeLevel('nonsense'), 'everyone');
   assert.strictEqual(S.normalizeLevel(undefined), 'everyone');
-  assert.strictEqual(S.badgeLevel(['whale-gray']), 2);
-  assert.strictEqual(S.badgeLevel(['whale-yellow', 'verified']), 2, 'every whale is one supporter level');
-  assert.strictEqual(S.badgeLevel(['Supporter++']), 2);
-  assert.strictEqual(S.badgeLevel(['Supporter+']), 2);
-  assert.strictEqual(S.badgeLevel(['moderator', 'whale-blue']), 3, 'the highest wins');
+  const R = S.levelRank;
+  assert.strictEqual(S.badgeLevel(['whale-gray']), R('supporter'));
+  assert.strictEqual(S.badgeLevel(['whale-yellow', 'verified']), R('supporter'), 'every whale is one supporter level');
+  assert.strictEqual(S.badgeLevel(['Supporter++']), R('supporter'));
+  assert.strictEqual(S.badgeLevel(['Supporter+']), R('supporter'));
+  assert.strictEqual(S.badgeLevel(['moderator', 'whale-blue']), R('moderator'), 'the highest wins');
   assert.strictEqual(S.badgeLevel(['verified']), 0);
-  assert.strictEqual(S.chatterRank([], 'admin'), 5);
-  assert.strictEqual(S.chatterRank(['admin'], 'subscriber'), 4);
-  assert.ok(S.levelAllows('subs', 3) && !S.levelAllows('moderator', 2) && S.levelAllows('everyone', 0));
+  assert.strictEqual(S.badgeLevel(['admin']), R('owner'), 'the admin badge (crown) is the channel owner');
+  assert.strictEqual(S.chatterRank([], 'admin'), R('owner'));
+  assert.strictEqual(S.chatterRank(['admin'], 'subscriber'), R('owner'));
+  assert.ok(S.levelAllows('subs', R('moderator')) && !S.levelAllows('moderator', R('subs')) && S.levelAllows('everyone', 0));
   assert.deepStrictEqual(S.soundbiteLevels(['A', 'b'], { B: 'moderator', c: 'everyone', A: 'weird' }), { b: 'moderator' });
   assert.deepStrictEqual(S.soundbiteLevels(undefined, undefined), {});
 });
@@ -609,8 +613,9 @@ test('pairing code from the SimpleVoice panel is read, a damaged one is refused'
 
 test('recurring_subscription counts as Sub', () => {
   const S = require('../extension/lib/shared.js');
-  assert.strictEqual(S.badgeLevel(['recurring_subscription']), 1);
-  assert.strictEqual(S.badgeLevel(['moderator', 'recurring_subscription', 'whale-blue']), 3);
+  assert.strictEqual(S.badgeLevel(['recurring_subscription']), S.levelRank('subs'));
+  assert.strictEqual(S.badgeLevel(['recurring_subscription', 'whale-gray']), S.levelRank('subs'), 'the paid subscription wins over the whale');
+  assert.strictEqual(S.badgeLevel(['moderator', 'recurring_subscription', 'whale-blue']), S.levelRank('moderator'));
 });
 
 test('spam limits: same clip 20 s for everybody, a different clip 10 s after any clip, 0 turns off', () => {
@@ -663,14 +668,15 @@ test('debug timing: relay steps are moved by the relay clock difference', () => 
 
 // ---- 0.3.5: Locals supporter = Sub; Rumble reader helpers ---------------------------------------------
 test('levels: a Locals supporter counts as a Sub, before the supporter words are looked at', () => {
-  assert.strictEqual(S.badgeLevel(['locals_supporter']), 1);
-  assert.strictEqual(S.badgeLevel(['Locals Supporter']), 1);
-  assert.strictEqual(S.badgeLevel(['locals']), 1);
-  assert.strictEqual(S.badgeLevel(['supporter']), 2, 'a plain supporter is the supporter level');
-  assert.strictEqual(S.badgeLevel(['locals_supporter', 'whale-blue']), 2, 'the highest still wins');
-  assert.strictEqual(S.badgeLevel(['moderator', 'locals_supporter']), 3);
+  const R = S.levelRank;
+  assert.strictEqual(S.badgeLevel(['locals_supporter']), R('subs'));
+  assert.strictEqual(S.badgeLevel(['Locals Supporter']), R('subs'));
+  assert.strictEqual(S.badgeLevel(['locals']), R('subs'));
+  assert.strictEqual(S.badgeLevel(['supporter']), R('supporter'), 'a plain supporter is the supporter level');
+  assert.strictEqual(S.badgeLevel(['locals_supporter', 'whale-blue']), R('subs'), 'the highest still wins: the paid subscription');
+  assert.strictEqual(S.badgeLevel(['moderator', 'locals_supporter']), R('moderator'));
   assert.strictEqual(S.levelAllows('subs', S.chatterRank(['locals_supporter'], '')), true);
-  assert.strictEqual(S.levelAllows('supporter', S.chatterRank(['locals_supporter'], '')), false, 'a Sub is not a whale');
+  assert.strictEqual(S.levelAllows('supporter', S.chatterRank(['locals_supporter'], '')), true, 'a paid subscriber is above the supporters');
 });
 
 function loadRumbleReader(pictures) {
@@ -797,4 +803,227 @@ test('relay not reachable: a refused connection says "not running", no answer sa
   assert.match(silent, /The relay did not answer at http:\/\/192\.168\.1\.20:8787/);
   assert.match(silent, /firewall/);
   assert.match(silent, /Listening address/);
+});
+
+// ---- 0.4.1: a whale is only a supporter, never a paid subscriber -----------------------------------------
+test('levels: no whale reaches "Subscribers and above"; only a paid subscription, a moderator or the owner does', () => {
+  const R = S.levelRank;
+  // badge lists exactly as the Rumble API wrote them in a real stream
+  for (const b of [['verified', 'whale-yellow'], ['whale-blue'], ['whale-gray'], ['verified'], [], ['Supporter++'], ['Supporter+'], ['Supporter']]) {
+    assert.strictEqual(S.levelAllows('subs', S.chatterRank(b, '')), false, JSON.stringify(b));
+  }
+  for (const b of [['recurring_subscription', 'whale-gray'], ['verified', 'locals_supporter', 'whale-yellow'], ['subscriber'], ['moderator', 'recurring_subscription', 'whale-blue'], ['verified', 'admin', 'whale-blue']]) {
+    assert.strictEqual(S.levelAllows('subs', S.chatterRank(b, '')), true, JSON.stringify(b));
+  }
+  assert.strictEqual(S.chatterRank(['whale-blue'], ''), R('supporter'));
+  assert.strictEqual(S.levelAllows('supporter', S.chatterRank(['whale-gray'], '')), true, 'every whale reaches the supporter level');
+  assert.strictEqual(S.levelAllows('owner', S.chatterRank(['moderator', 'whale-blue'], '')), false);
+  assert.strictEqual(S.levelAllows('owner', S.chatterRank(['verified', 'admin'], '')), true);
+});
+
+// ---- chat structure (Commands > Chat structure loader, Debug > Structure logger) ---------------------------
+// A tiny page: enough of the DOM for the row probes (class, tag, [attr], [attr*="x"], lists with commas).
+function fakeEl(tag, attrs, kids) {
+  attrs = attrs || {};
+  const cls = String(attrs.class || '').split(/\s+/).filter(Boolean);
+  const el = {
+    tagName: tag.toUpperCase(), className: attrs.class || '', children: kids || [],
+    classList: { contains: (c) => cls.indexOf(c) !== -1 },
+    getAttribute: (k) => (k in attrs ? attrs[k] : null),
+    hasAttribute: (k) => k in attrs
+  };
+  const one = (sel, e) => {
+    const m = /^([a-z0-9-]*)((?:[.#][\w-]+|\[[^\]]+\])*)$/i.exec(sel.trim());
+    if (!m) return false;
+    if (m[1] && m[1].toUpperCase() !== e.tagName) return false;
+    return (m[2].match(/[.#][\w-]+|\[[^\]]+\]/g) || []).every((p) => {
+      if (p[0] === '.') return e.classList.contains(p.slice(1));
+      if (p[0] === '#') return e.getAttribute('id') === p.slice(1);
+      const a = /^\[([\w-]+)(?:(\*?=)["']?([^"'\]]*)["']?)?\]$/.exec(p);
+      const v = e.getAttribute(a[1]);
+      if (!a[2]) return v !== null;
+      return a[2] === '=' ? v === a[3] : v !== null && String(v).indexOf(a[3]) !== -1;
+    });
+  };
+  el.children.forEach((k) => { k.parent = el; });
+  // "a b": b matches, and some element above it (inside the searched element) matches a
+  const chain = (s, e, top) => {
+    const parts = s.trim().split(/\s+/);
+    if (!one(parts.pop(), e)) return false;
+    let up = e.parent;
+    while (parts.length) {
+      while (up && up !== top && !one(parts[parts.length - 1], up)) up = up.parent;
+      if (!up || up === top) return false;
+      parts.pop();
+      up = up.parent;
+    }
+    return true;
+  };
+  const all = (e) => e.children.reduce((acc, k) => acc.concat([k], all(k)), []);
+  el.matches = (sel) => sel.split(',').some((s) => chain(s, el, null));
+  el.closest = (sel) => { for (let e = el; e; e = e.parent) if (e.matches(sel)) return e; return null; };
+  el.querySelectorAll = (sel) => all(el).filter((k) => sel.split(',').some((s) => chain(s, k, el.parent)));
+  el.querySelector = (sel) => el.querySelectorAll(sel)[0] || null;
+  return el;
+}
+function loadReader(file) {
+  const vm = require('vm'), fs = require('fs'), path = require('path');
+  let opts = null;
+  const ctx = vm.createContext({
+    document: { querySelectorAll: () => [] }, location: { pathname: '/live_chat' },
+    chrome: { storage: { local: { get() {}, set() {} } }, runtime: { sendMessage() {} } },
+    VSCapture: { start(o) { opts = o; } }, self: {}, setInterval: () => 0, clearInterval() {}, Date, Object, String, Array
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'content', file), 'utf8'), ctx);
+  return opts;
+}
+const odd = (items) => Array.from(items).filter((i) => i.odd).map((i) => i.part + ': ' + i.detail);   // the probe runs in another realm
+const badge = (title, file) => fakeEl('img', { class: 'chat-history--user-badge', title, src: 'https://rumble.com/i/badges/' + file });
+const rumbleRow = (opt) => fakeEl('li', Object.assign({ class: 'chat-history--row js-chat-history-item' + (opt.subscribed ? ' chat-history--subscribed' : ''), 'data-message-id': '1', 'data-message-user-id': '9', 'data-entity-type': 'user', 'data-username': 'SomeOne' }, opt.attrs || {}), [
+  fakeEl('div', { class: 'chat-history--message-wrapper' }, [
+    ...(opt.noName ? [] : [fakeEl('button', { class: 'chat-history--username' })]),
+    ...(opt.badges ? [fakeEl('div', { class: 'chat-history--badges-wrapper' }, opt.badges)] : []),
+    ...(opt.noMessage ? [] : [fakeEl('div', { class: 'js-chat-message chat-history--message' })]),
+    ...(opt.time ? [fakeEl('time', { datetime: '2026-12-11' })] : [])
+  ])
+]);
+
+test('structure: Rumble rows as Rumble builds them are all as expected', () => {
+  const probe = loadReader('rumble.js').probe;
+  const sub = probe(rumbleRow({ subscribed: true, badges: [badge('Moderator', 'moderator_48.png'), badge('Locals Supporter', 'locals_48.png'), badge('Supporter++', 'whale_blue_48.png')] }));
+  assert.deepStrictEqual(odd(sub), []);
+  const roles = Array.from(sub).filter((i) => i.part === 'roles').map((i) => i.detail.split(' <- ')[0]);
+  assert.deepStrictEqual(roles.slice(0, 3), ['moderator', 'subscriber', 'whale-blue']);
+  assert.ok(sub.some((i) => i.part === 'time' && /not on the row/.test(i.detail)));
+  assert.deepStrictEqual(odd(probe(rumbleRow({ badges: [badge('Verified', 'verified_48.png'), badge('Supporter+', 'whale_yellow_48.png')] }))), []);
+  assert.deepStrictEqual(odd(probe(rumbleRow({ subscribed: true }))), [], 'a subscribed row without a badge is what the reader knows');
+  assert.deepStrictEqual(odd(probe(rumbleRow({ badges: [] }))), [], 'an empty badge box is a person without badges, not a change');
+  assert.deepStrictEqual(odd(probe(rumbleRow({ attrs: { 'data-entity-type': 'channel' } }))), []);
+  assert.deepStrictEqual(odd(probe(fakeEl('li', { class: 'chat-history--row chat-history--rant' }))), [], 'rants are noted, not odd');
+});
+
+test('structure: anything on a Rumble row against what the code expects is marked, names are never written down', () => {
+  const probe = loadReader('rumble.js').probe;
+  assert.match(odd(probe(rumbleRow({ noName: true })))[0], /^name: MISSING/);
+  assert.match(odd(probe(rumbleRow({ noMessage: true })))[0], /^message: MISSING/);
+  assert.match(odd(probe(rumbleRow({ badges: [badge('Gold Crown', 'gold_crown_48.png')] })))[0], /^roles: UNKNOWN badge.*gold_crown_48\.png/);
+  assert.match(odd(probe(rumbleRow({ badges: [badge('Locals Supporter', 'locals_48.png')] })))[0], /not marked subscribed/);
+  assert.match(odd(probe(rumbleRow({ time: true })))[0], /^time: a time is on the row now/);
+  const noKind = rumbleRow({});
+  const get = noKind.getAttribute;
+  noKind.getAttribute = (k) => (k === 'data-entity-type' || k === 'data-message-user-id' ? null : get(k));
+  assert.strictEqual(odd(probe(noKind)).length, 2);
+  const text = JSON.stringify(probe(rumbleRow({ badges: [badge('Moderator', 'moderator_48.png')] })));
+  assert.ok(!/SomeOne/.test(text), 'the name of the person is not in the findings');
+});
+
+test('structure: the badge words of the probe are the ones the permission reader uses', () => {
+  const ctxOpts = loadReader('rumble.js');
+  const pics = [badge('Admin', 'admin_48.png'), badge('Moderator', 'moderator_48.png'), badge('Locals', 'locals_48.png'), badge('Supporter++', 'x.png'), badge('Supporter+', 'x.png'), badge('Supporter', 'x.png'), badge('Sub', 'x.png')];
+  const row = rumbleRow({ badges: pics });
+  const fromProbe = Array.from(ctxOpts.probe(row)).filter((i) => i.part === 'roles' && / <- /.test(i.detail)).map((i) => i.detail.split(' <- ')[0]);
+  assert.deepStrictEqual(fromProbe, ['admin', 'moderator', 'subscriber', 'whale-blue', 'whale-yellow', 'whale-gray', 'subscriber']);
+});
+
+test('structure: Twitch, YouTube and Kick probes find name, message, badges and time; badges are only written down', () => {
+  const tw = loadReader('twitch.js').probe;
+  const twRow = fakeEl('div', { class: 'chat-line__message' }, [fakeEl('span', { class: 'chat-line__timestamp' }), fakeEl('img', { class: 'chat-badge', alt: 'Moderator' }), fakeEl('span', { class: 'chat-author__display-name' }), fakeEl('span', { 'data-a-target': 'chat-line-message-body' })]);
+  let r = tw(twRow);
+  assert.deepStrictEqual(odd(r), []);
+  assert.ok(r.some((i) => i.part === 'roles' && /"Moderator".*not used for permissions/.test(i.detail)));
+  assert.ok(r.some((i) => i.part === 'time' && /chat-line__timestamp/.test(i.detail)));
+  assert.match(odd(tw(fakeEl('div', {}, [])))[0], /^name: MISSING/);
+  const yt = loadReader('youtube.js').probe;
+  r = yt(fakeEl('yt-live-chat-text-message-renderer', { 'author-type': 'moderator' }, [fakeEl('span', { id: 'timestamp' }), fakeEl('span', { id: 'author-name' }), fakeEl('yt-live-chat-author-badge-renderer', { 'aria-label': 'Member (6 months)' }), fakeEl('span', { id: 'message' })]));
+  assert.deepStrictEqual(odd(r), []);
+  assert.ok(r.some((i) => /badge "Member"/.test(i.detail)));
+  const kk = loadReader('kick.js').probe;
+  r = kk(fakeEl('div', { 'data-index': '1' }, [fakeEl('div', { class: 'badge-tooltip' }, [fakeEl('svg', { 'aria-label': 'Broadcaster' })]), fakeEl('button', { class: 'inline font-bold', title: 'PersonName', 'data-prevent-expand': '' }), fakeEl('span', { class: 'font-normal' })]));
+  assert.deepStrictEqual(odd(r), []);
+  assert.ok(r.some((i) => /badge "Broadcaster"/.test(i.detail)));
+  assert.ok(!/PersonName/.test(JSON.stringify(r)), 'a Kick name (in the title of the name button) is not written down');
+  r = kk(fakeEl('div', { 'data-index': '2' }, [fakeEl('button', { class: 'inline font-bold', title: 'PersonName', 'data-prevent-expand': '' }, [fakeEl('span', { class: 'badge' }, [fakeEl('svg', {})])]), fakeEl('span', { class: 'font-normal' })]));
+  assert.ok(!/PersonName/.test(JSON.stringify(r)), 'a badge without a label inside the name button: the name is not taken as its label');
+});
+
+test('structure: chatSource gives a page for every platform', () => {
+  assert.strictEqual(S.chatSource('https://www.twitch.tv/somechannel').platform, 'twitch');
+  assert.strictEqual(S.chatSource('https://kick.com/somechannel').platform, 'kick');
+  assert.strictEqual(S.chatSource('https://rumble.com/chat/popup/12345').platform, 'rumble');
+  assert.strictEqual(S.chatSource('http://kick.com/x').url, '', 'only https');
+  assert.strictEqual(S.chatSource('nonsense').url, '');
+});
+
+test('structure log: a repeat counts up, 30 days drop old entries, the size is capped, bad entries are refused', () => {
+  const day = 24 * 3600 * 1000, t0 = Date.UTC(2026, 11, 1);
+  let log = S.structLogAdd([], [{ platform: 'rumble', part: 'roles', detail: 'moderator <- x', n: 3 }, { platform: 'rumble', part: 'name', detail: 'MISSING', odd: true }], t0, true);
+  log = S.structLogAdd(log, [{ platform: 'rumble', part: 'roles', detail: 'moderator <- x', n: 2 }, { platform: 'mars', part: 'name', detail: 'x' }, { platform: 'kick', part: 'nope', detail: 'x' }, { platform: 'kick', part: 'name', detail: '' }], t0 + day, true);
+  assert.strictEqual(log.length, 2);
+  const mod = log.find((x) => x.part === 'roles');
+  assert.strictEqual(mod.count, 5);
+  assert.strictEqual(mod.first, t0);
+  assert.strictEqual(mod.last, t0 + day);
+  assert.strictEqual(S.structLogAdd(log, [], t0 + 31 * day, false).length, 2, 'without the 30 days, nothing goes');
+  const later = S.structLogAdd(log, [], t0 + 30 * day + 1, true);
+  assert.deepStrictEqual(later.map((x) => x.part), ['roles'], 'not seen for more than 30 days: dropped');
+  const many = [];
+  for (let i = 0; i < S.STRUCT_MAX + 20; i++) many.push({ platform: 'kick', part: 'roles', detail: 'badge ' + i });
+  assert.strictEqual(S.structLogAdd([], many, t0, true).length, S.STRUCT_MAX);
+  const text = S.structLogText({ Extension: '1' }, S.structLogAdd(log, [], t0 + day, true));
+  assert.match(text, /^Extension: 1/);
+  assert.match(text, /== rumble/);
+  assert.match(text, /\n! name: MISSING/);
+  assert.match(text, /\n  roles: moderator <- x  \(5x, first 2026-12-01 00:00, last 2026-12-02 00:00 UTC\)/);
+  assert.match(S.structLogText({}, []), /empty/);
+});
+
+test('structure loader: the Rumble page source must still name what the reader looks for', () => {
+  const page = '<script>x="chat-history--row";y="chat-history--username chat-history--message chat-history--badges-wrapper chat-history--subscribed"</script>';
+  assert.deepStrictEqual(S.structSourceCheck('rumble', page).missing, []);
+  const r = S.structSourceCheck('rumble', page.replace('chat-history--subscribed', ''));
+  assert.deepStrictEqual(r.missing.map((m) => m.mark), ['chat-history--subscribed']);
+  assert.strictEqual(S.structSourceCheck('twitch', page).checked, false);
+});
+
+test('structure: the chat page sends one short report, and counts for the logger only while it is on', () => {
+  const vm = require('vm'), fs = require('fs'), path = require('path');
+  let now = 1000000;
+  const FakeDate = class extends Date { static now() { return now; } };
+  const sent = [], intervals = [], storeCb = {}, changed = [], observed = [];
+  const rows = [];
+  for (let i = 0; i < 8; i++) rows.push({ id: 'r' + i, nodeType: 1 });
+  const box = { isConnected: true, querySelectorAll: () => rows };
+  const ctx = vm.createContext({
+    window: {}, Date: FakeDate, Math, Object, String, Array, WeakMap, WeakSet,
+    document: { documentElement: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } }, querySelector: () => box, visibilityState: 'visible' },
+    MutationObserver: class { constructor(f) { observed.push(f); } observe() {} disconnect() {} },
+    setInterval: (f) => { intervals.push(f); return intervals.length; }, clearInterval() {}, setTimeout: (f) => f(),
+    chrome: { runtime: { sendMessage: (m) => sent.push(m), lastError: null },
+      storage: { local: { get: (k, cb) => { storeCb[k] = cb; } }, onChanged: { addListener: (f) => changed.push(f) } } }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'content', 'common.js'), 'utf8'), ctx);
+  let probed = 0;
+  ctx.window.VSCapture.start({ platform: 'rumble', containerSelector: '#x', messageSelector: 'li', extract: () => null,
+    probe: (el) => { probed++; return [{ part: 'name', detail: 'found' }, { part: 'roles', detail: el.id === 'r7' ? 'UNKNOWN' : 'moderator', odd: el.id === 'r7' }]; } });
+  storeCb.structOn({ structOn: false });
+  intervals[0]();   // attach: the rows already there are looked at
+  const reports = () => sent.filter((m) => m.type === 'structreport');
+  assert.strictEqual(reports().length, 1, 'one report after 5 rows');
+  assert.strictEqual(reports()[0].rows, 5);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(reports()[0].items)), [{ part: 'name', detail: 'found', odd: false }, { part: 'roles', detail: 'moderator', odd: false }]);
+  assert.strictEqual(probed, 5, 'logger off and the report sent: no more rows are looked at');
+  now += 60000; intervals[2]();
+  assert.strictEqual(sent.filter((m) => m.type === 'structlog').length, 0, 'logger off: nothing is sent');
+  // the logger is switched on
+  changed.forEach((f) => f({ structOn: { newValue: true } }, 'local'));
+  // new rows arrive in the live chat (r5 twice: a row is looked at once)
+  const row = (r) => Object.assign(r, { matches: () => true });
+  observed[0]([{ addedNodes: [row(rows[5]), row(rows[6]), row(rows[7]), rows[5]] }]);
+  now += 30000; intervals[2]();
+  const logs = sent.filter((m) => m.type === 'structlog');
+  assert.strictEqual(logs.length, 1);
+  const items = JSON.parse(JSON.stringify(logs[0].items));
+  assert.deepStrictEqual(items.find((i) => i.part === 'name'), { part: 'name', detail: 'found', odd: false, n: 3 }, 'each row once, counted');
+  assert.deepStrictEqual(items.find((i) => i.odd), { part: 'roles', detail: 'UNKNOWN', odd: true, n: 1 });
+  assert.strictEqual(reports().length, 1, 'still one report per page');
 });

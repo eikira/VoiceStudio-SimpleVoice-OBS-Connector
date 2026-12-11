@@ -49,7 +49,7 @@ The relay and SimpleVoice OBS are separate: the standalone relay serves VoiceStu
 
 ## Who may use a voice or a soundbite
 
-Each voice and each soundbite has a **level**: everyone, subscribers, Rumble supporters (any whale: gray, yellow or blue), moderators, admins or only the channel owner. Reaching a level also reaches every level below. The supporter level is sitewide: it shows what a person gave to Rumble in total. (Voices saved with the old yellow or blue levels now read "supporters".)
+Each voice and each soundbite has a **level**: everyone, Rumble supporters (any whale: gray, yellow or blue), subscribers, moderators, or only the channel owner (admin, crown badge). Reaching a level also reaches every level below. The supporter level is sitewide: it shows what a person gave to Rumble in total, so a whale is **not** a subscriber. Subscribers pay the channel: a channel subscription or a Locals supporter (diamond). (Old saved levels: yellow or blue whale read "supporters", admin reads "channel owner".)
 
 Levels above "everyone" are checked on Rumble, YouTube, Twitch and Kick. The chat page's badges are used first. If they are not enough, the extension asks the relay (signed call), which knows more than the page does: on **Rumble** and **Twitch** whether a name is a subscriber or the channel's owner (connect the platform in the relay: SimpleVoice OBS has a page per platform, the standalone relay has its settings page); on **YouTube** and **Kick** only whether a name is the channel's owner (neither platform offers a public list of members or subscribers). Everything else stays "everyone". The keys and logins stay in the relay; this extension has no key box and never sees a key. (Versions before 0.4.0 kept the Rumble key in the browser and read the chat from Rumble's API every 0.75 seconds; that is gone, the chat is always read from the chat page.) If a command is not read, the popup says why.
 
@@ -57,12 +57,16 @@ Levels above "everyone" are checked on Rumble, YouTube, Twitch and Kick. The cha
 
 A soundbite is a short sound clip (up to 15 seconds) for an emote written like `:choppa:`. Rumble writes its emotes this way; for the other sites type the emote name yourself.
 
-- **Loader (optional):** paste the address of a stream or its chat popout and click *Load emotes* (or *Open in a tab* when the site shows a security check) to list the emotes. Rumble also shows the channel name and the subscriber-only emotes; YouTube custom emoji are read from the chat page (written from other tools' experience, not yet tried on a real YouTube page).
+- **Emote loader (optional, top of *Add a soundbite*):** paste the address of a stream or its chat popout and click *Load emotes* (or *Open in a tab* when the site shows a security check) to list the emotes. Rumble also shows the channel name and the subscriber-only emotes (added as "Subscribers and above"); YouTube custom emoji are read from the chat page (written from other tools' experience, not yet tried on a real YouTube page).
 - **Add a soundbite:** pick or type the emote, choose a sound file (up to 50 MB, converted by SimpleVoice OBS), a volume, and send it. Adding an existing name replaces its sound.
 - **Manage:** *Load soundbites* lists them with play test, rename, remove (click twice) and the level. Adding and managing need the pairing secret; the buttons stay gray until it is saved.
 - **Spam protection:** the same clip plays at most once every 20 seconds, no matter who writes it, and a different clip waits 10 seconds after any clip. A clip that has to wait is skipped, the rest of the message stays. Both numbers can be changed or set to 0, which is not recommended.
 - A message with several clips and text plays in the written order as one piece (at most 6 clips, 30 seconds).
 - With VoiceStudio there are no soundbites: section 3 is folded and unusable.
+
+## Chat structure loader and structure logger
+
+*2. Commands and voices -> Chat structure loader* checks that a chat page still shows the name, the message and the roles where the extension reads them: *Load* reads the page source (Rumble only), *Open in a tab* looks at real chat rows (all four sites; the tab closes by itself). *Debug -> Structure logger* (tick box) writes down the same per platform over time, with anything unexpected marked; *Export* saves it as a text file, *Clear* empties it, and "Only the last 30 days" keeps it short. Neither changes who may use what, and no chat names are kept.
 
 ## Add a voice (SimpleVoice OBS, graphics card engine)
 
@@ -98,7 +102,7 @@ Plain JavaScript, no build step, no libraries. Load the `extension/` folder with
 
 ### Build on GitHub (Actions)
 
-Under *Actions* in the repository there are three workflows, `Build Extension for Linux`, `... for macOS` and `... for Windows`. **None of them starts by itself** (no push, tag or upload starts anything); open one in the left list, press *Run workflow* and choose. Each builds that system's download from the source in the repository and attaches the zip to the run (*Artifacts*). When the build is done, a **draft** release `v<version>` appears on the *Releases* page (or is filled, if one exists) with the matching entry of `CHANGELOG.md` as its description and the zip attached; nothing is published until you press *Publish release*. Start the three one after another, not at the same moment, when you want all of them in one draft. The tests (those that need no relay) run in the Linux workflow (tick box). The Chrome and Firefox zips are the same on every system; the three workflows exist so you can start whichever you like. These workflows were written without being able to run them on GitHub; if one fails, the log of the failed step says why.
+Under *Actions* in the repository there are three workflows, `Build Extension for Linux`, `... for macOS` and `... for Windows`. **None of them starts by itself** (no push, tag or upload starts anything); open one in the left list, press *Run workflow* and choose. Each builds that system's download from the source in the repository and attaches the zip to the run (*Artifacts*). When the build is done, a **draft** release `v<version>` appears on the *Releases* page (or is filled, if a draft of that version exists; a zip of the same name is replaced) with the matching entry of `CHANGELOG.md` as its description and the zip attached; nothing is published until you press *Publish release*. Start the three one after another, not at the same moment, when you want all of them in one draft. The tests (those that need no relay) run in the Linux workflow (tick box). The Chrome and Firefox zips are the same on every system; the three workflows exist so you can start whichever you like. If one fails, the log of the failed step says why.
 
 ## Support the project
 

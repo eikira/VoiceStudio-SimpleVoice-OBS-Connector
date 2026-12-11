@@ -125,12 +125,11 @@ async function postToRelay(cfg, payload, D) {
   }
 }
 
-// ---- Rumble: permission levels ---------------------------------------------------------------------
-// A voice or a clip with a level above "everyone" is only used on Rumble. The badges the chat page shows come
-// first. As an extra check the relay (which may hold the user's Rumble API key; the extension never does) is asked
-// with a signed call whether the name is a subscriber or the channel's own account. The answer is kept for
-// 30 seconds, so a busy chat does not ask the relay for every command. An old relay, an unknown answer or an
-// error count as "not verified": the badges alone decide then.
+// ---- permission levels ------------------------------------------------------------------------------
+// The badges the chat page shows come first (only the Rumble reader reads badges). As an extra check the relay (which
+// holds the platform keys; the extension never does) is asked with a signed call whether the name is a subscriber or
+// the channel's own account. The answer is kept for 30 seconds, so a busy chat does not ask the relay for every
+// command. An old relay, an unknown answer or an error count as "not verified": the badges alone decide then.
 const ROLE_CACHE_MS = 30000;
 const roleCache = new Map(); // platform|name -> { at, group }
 
@@ -165,9 +164,8 @@ async function refuse(why) {
 }
 
 // Does this chatter reach the level a voice or a soundbite needs? Everyone: yes. For every other level the badges in
-// the chat page count first; the relay's check of the platform's own API (owner, subscriber) is the extra check.
-// The badges from the chat page are looked at first; when they are not enough the relay's role check (if it has a
-// Rumble API key) is the extra check. Returns { ok } or { ok: false, why }.
+// the chat page count first; when they are not enough the relay's role check (owner, subscriber) is the extra check.
+// Returns { ok } or { ok: false, why }.
 async function chatterReaches(cfg, msg, need, what) {
   need = S.normalizeLevel(need);
   if (need === 'everyone') return { ok: true };
@@ -309,6 +307,21 @@ async function dbgSave(D) {
     list.push({ n: D.n, src: D.src, text: D.text, why: D.sent ? 'sent' : D.why, t: D.t });
     await chrome.storage.local.set({ dbgLog: list.slice(-200) });
   } catch (e) { /* the log is only for testing */ }
+}
+
+// ---- Structure logger (Debug): what the chat readers find on each platform ------------------------------------
+// The chat pages count their findings and send them every 30 seconds while the logger is switched on (structOn).
+// One write at a time, so two pages at once do not overwrite each other. "Only the last 30 days" (struct30, on by
+// default) drops entries not seen for 30 days.
+let structChain = Promise.resolve();
+function structLogSave(msg) {
+  structChain = structChain.then(async () => {
+    const { structOn, struct30, structLog } = await chrome.storage.local.get(['structOn', 'struct30', 'structLog']);
+    if (!structOn) return;
+    const items = (Array.isArray(msg.items) ? msg.items : []).slice(0, 200).map((it) => Object.assign({}, it, { platform: msg.platform }));
+    await chrome.storage.local.set({ structLog: S.structLogAdd(structLog, items, Date.now(), struct30 !== false) });
+  }).catch(() => {});
+  return structChain;
 }
 
 // What the background script has seen since it started (for "Copy log" when the log is empty).
@@ -558,6 +571,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })) : [];
     if (!sender || !sender.tab || !groups.length) { sendResponse({ ok: false }); return false; }
     chrome.storage.local.set({ emoteList: { at: Date.now(), tab: sender.tab.id, groups } }).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'structreport') {
+    // From a chat page: what its rows look like (Settings, Commands > Chat structure loader waits for this). No names.
+    if (!sender || !sender.tab) { sendResponse({ ok: false }); return false; }
+    const items = (Array.isArray(msg.items) ? msg.items : []).slice(0, 200)
+      .map((it) => S.structEntry(Object.assign({}, it, { platform: msg.platform }))).filter(Boolean);
+    if (!items.length) { sendResponse({ ok: false }); return false; }
+    const check = { at: Date.now(), tab: sender.tab.id, platform: items[0].platform, rows: Math.max(0, Math.floor(Number(msg.rows) || 0)), items };
+    chrome.storage.local.set({ structCheck: check }).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'structlog') {
+    structLogSave(msg).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
   }
   if (msg.type === 'updatecheck') {
