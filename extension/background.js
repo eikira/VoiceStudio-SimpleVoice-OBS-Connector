@@ -36,7 +36,7 @@ async function cooldownOk(key, seconds) {
 }
 
 // ---- the relay must be new enough and paired ---------------------------------------------
-// The relay must answer GET /info (open, no secret) with protocol 3 or higher, a version that is new enough
+// The relay must answer GET /info (open, no secret) with protocol 4 or higher, a version that is new enough
 // (relay 0.1.5, SimpleVoice OBS 1.1.0) and the program it serves (kind). Then the pairing secret is checked
 // with one call that needs it (GET /status). If the relay is missing, too old, the other program or does not
 // know the secret, the extension refuses to work: nothing is sent, the icon shows a red "!" and the popup and

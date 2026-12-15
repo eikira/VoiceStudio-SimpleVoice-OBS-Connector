@@ -1,6 +1,6 @@
 /*
  * Shared helpers: defaults, command matching and payload building.
- * Loaded by the service worker, the options page and the popup.
+ * Loaded by the service worker, the options page, the popup and (as a content script) the YouTube and Rumble chat pages.
  * Also loadable in Node for tests (module.exports at the bottom).
  */
 (function (root) {
@@ -49,7 +49,7 @@
     });
   }
 
-  // What each program keeps for itself (sections 2, 4 and 5 of the settings): the speech defaults,
+  // What each program keeps for itself (sections 2 and 4 of the settings): the speech defaults,
   // the commands and the read-all-chat setup. Everything else (addresses, OBS ID, behaviour) is shared.
   var PROFILE_KEYS = ['model', 'mappings',
     'readAll', 'allVoiceMode', 'allVoice', 'allVoiceName', 'allVoices', 'allSayName', 'allNameVoice', 'allNameVoiceName',
@@ -481,7 +481,7 @@
   // What the relay answered to GET /info (null if it could not be read) -> { ok, reason, version, kind }.
   // /info is open: it needs no secret. `kind` is the program the relay serves ('voicestudio' or 'simplevoice'); the relay
   // decides, so when it differs from `engine` the answer is reason 'other' (the settings then follow the relay).
-  // reason: 'old' (protocol below 3, no kind, or a version below the minimum for that program).
+  // reason: 'old' (protocol below 4, no kind, or a version below the minimum for that program).
   // 'down' is set by the caller when nothing answered.
   function checkRelayInfo(info, engine) {
     var version = info && typeof info.version === 'string' ? info.version : '';

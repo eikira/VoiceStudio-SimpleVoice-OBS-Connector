@@ -52,7 +52,7 @@
       </select>
       <button class="small" id="detectEngine" title="Asks the relay which program it serves and selects it.">Detect</button>
     </div>
-    <details class="info"><summary>Info</summary><div class="lines"><div>The relay decides: <b>Detect</b> (and every connection) reads which program the relay serves and selects it. If your choice disagrees with the relay, the relay wins.</div><div>The VoiceStudio relay serves VoiceStudio only; SimpleVoice OBS serves SimpleVoice OBS only. Both use port 8787, so run one at a time.</div><div>Sections 2, 4 and 5 are saved separately for each program: changing the program switches between the two setups.</div></div></details>
+    <details class="info"><summary>Info</summary><div class="lines"><div>The relay decides: <b>Detect</b> (and every connection) reads which program the relay serves and selects it. If your choice disagrees with the relay, the relay wins.</div><div>The VoiceStudio relay serves VoiceStudio only; SimpleVoice OBS serves SimpleVoice OBS only. Both use port 8787, so run one at a time.</div><div>Sections 2 and 4 are saved separately for each program: changing the program switches between the two setups.</div></div></details>
     <div class="status" id="engineStatus"></div>
     <div class="status" id="relayStatus"></div>
     <div class="status" id="relayVersion"></div>
@@ -262,14 +262,14 @@
     <ol class="steps">
       <li>Download the new zip from the download page above.</li>
       <li class="crOnly">Click <b>Show where this extension is installed</b> below. Chrome opens the details page of this extension. The folder is listed there as <b>Source</b>.</li>
-      <li class="ffOnly">Type <code>about:debugging#/runtime/this-firefox</code> in the address bar. This extension is listed there; its folder is shown as <b>Location</b>.</li>
+      <li class="ffOnly">Type <code class="cp">about:debugging#/runtime/this-firefox</code> in the address bar. This extension is listed there; its folder is shown as <b>Location</b>.</li>
       <li>Unzip the new download so that its <b>VoiceStudio-SimpleVoice-OBS-Connector</b> folder <b>replaces the old one</b>: extract it into the folder that <i>contains</i> the old VoiceStudio-SimpleVoice-OBS-Connector folder and choose Replace (overwrite all). Or copy <b>everything inside</b> the new folder into the old one and <b>overwrite the old files</b>. Keep the same folder: another folder counts as a different extension and your settings would not come with it.</li>
       <li class="crOnly">On the Chrome extensions page, click the <b>reload</b> icon (circular arrow) of this extension. Your settings are kept.</li>
       <li class="ffOnly">On that page, click <b>Reload</b> on this extension. Your settings are kept. (If Firefox was restarted, click <b>Load Temporary Add-on...</b> and choose <code>manifest.json</code> in the folder.)</li>
     </ol>
     <div class="toolbar crOnly"><button id="showWhere">Show where this extension is installed</button></div>
     <div class="plainLines ffOnly"><div><b>Firefox:</b> an extension loaded through <code>about:debugging</code> is temporary.</div><div>Firefox removes it when it closes, and may remove its settings with it, so <b>export your settings</b> (section 7) once they work.</div><div>This extension's ID is <code id="extIdFf"></code>.</div></div>
-    <details class="info crOnly"><summary>Info</summary><div class="lines"><div>Or open it yourself: type <code>chrome://extensions</code> in the address bar, switch on <b>Developer mode</b>, click <b>Details</b> on VoiceStudio+SimpleVoice OBS Connector and look for <b>Source</b>.</div><div>It shows the full folder path on Windows, macOS and Linux.</div><div>This extension's ID is <code id="extId"></code>.</div></div></details>
+    <details class="info crOnly"><summary>Info</summary><div class="lines"><div>Or open it yourself: type <code class="cp">chrome://extensions</code> in the address bar, switch on <b>Developer mode</b>, click <b>Details</b> on VoiceStudio+SimpleVoice OBS Connector and look for <b>Source</b>.</div><div>It shows the full folder path on Windows, macOS and Linux.</div><div>This extension's ID is <code id="extId"></code>.</div></div></details>
     <div class="status" id="whereStatus"></div>
   </div>
 </section>
@@ -315,7 +315,7 @@
   <div class="savebar" id="savebar"><button class="primary" id="save">Save</button><span class="status" id="saveStatus"></span></div>
 </fieldset>
 
-  <p class="note" style="text-align:center;margin-top:28px">VoiceStudio+SimpleVoice OBS Connector is free and open source software (GPL-3.0). Free to use, share and modify. Inspired by Social Stream Ninja.</p>
+  <p class="note" style="text-align:center;margin-top:28px">VoiceStudio+SimpleVoice OBS Connector is free and open source software (GPL-3.0-or-later). Free to use, share and modify. Inspired by Social Stream Ninja.</p>
 </main>
 </div>
 <script src="lib/shared.js"></script>

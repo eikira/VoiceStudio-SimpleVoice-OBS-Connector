@@ -5,6 +5,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
+const TMP_DIRS = []; // every temporary folder this file makes; removed when the test process ends
+process.on('exit', () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { /* a temp folder; the OS cleans it later */ } } });
 const os = require('os');
 const path = require('path');
 const http = require('http');
@@ -16,11 +18,12 @@ const ID = 'e2etest1234567890';
 
 async function start(bin, secretRel) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-'));
-  const exe = path.join(dir, 'relay');
+  TMP_DIRS.push(dir);
+  const exe = path.join(dir, process.platform === 'win32' ? 'relay.exe' : 'relay');
   fs.copyFileSync(bin, exe);
   fs.chmodSync(exe, 0o755);
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const env = Object.assign({}, process.env, { RELAY_UPDATE_URL: 'http://127.0.0.1:9/none', XDG_CONFIG_HOME: dir, HOME: dir, APPDATA: dir });
+  const env = Object.assign({}, process.env, { RELAY_UPDATE_URL: 'http://127.0.0.1:9/none', XDG_CONFIG_HOME: dir, HOME: dir, USERPROFILE: dir, APPDATA: dir, LOCALAPPDATA: dir });
   const proc = spawn(exe, ['--port', String(port)], { stdio: 'ignore', env });
   const base = 'http://127.0.0.1:' + port;
   for (let i = 0; ; i++) {
@@ -28,8 +31,11 @@ async function start(bin, secretRel) {
     if (i > 60) throw new Error('relay did not start');
     await wait(100);
   }
-  const secret = fs.readFileSync(path.join(dir, secretRel), 'utf8').trim();
-  return { base, secret, stop: () => proc.kill() };
+  // the relay keeps the secret in the config folder of the platform: dir/<rel> (Linux, Windows) or dir/Library/Application Support/<rel> (macOS)
+  const secretFile = [path.join(dir, secretRel), path.join(dir, 'Library', 'Application Support', secretRel)].find((p) => fs.existsSync(p));
+  if (!secretFile) throw new Error('the relay made no pairing secret');
+  const secret = fs.readFileSync(secretFile, 'utf8').trim();
+  return { base, secret, stop: () => { proc.kill(); setTimeout(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* a temp folder */ } }, 500).unref(); } };
 }
 
 function listen(base) {

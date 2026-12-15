@@ -34,8 +34,6 @@
       paint($('cmds'), n ? n + ' set up' : 'none yet', n ? '' : 'bad');
       var sv = S.isSimpleVoice(cfg);
       $('relayLabel').textContent = sv ? 'Relay (SV)' : 'Relay (VS)';
-      $('relayHintText').textContent = sv ? 'Start SimpleVoice OBS.' : 'Start the relay.';
-      $('relayHintLink').href = S.relayPage(cfg.engine);
       if (!cfg.overlayId) { paint($('relay'), 'open Settings first', 'bad'); return; }
 
       var ctrl = new AbortController();
@@ -46,12 +44,10 @@
         .then(function (r) { if (r.status === 401) { var e = new Error('unpaired'); e.unpaired = true; throw e; } return r.json(); })
         .then(function (d) {
           paint($('relay'), 'running', 'good');
-          $('relayHint').hidden = true;
           obsListeners = d.listeners;
         })
         .catch(function (e) {
           paint($('relay'), e && e.unpaired ? 'not paired' : 'not running', 'bad');
-          $('relayHint').hidden = true; // the red box above already says it
           obsListeners = null;
         })
         .then(function () { clearTimeout(timer); });

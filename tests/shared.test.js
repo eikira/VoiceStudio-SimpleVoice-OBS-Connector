@@ -442,14 +442,14 @@ test('relay gate: each relay serves one program; messages name the address and t
   const g = S.checkRelayInfo(vsRelay, 'simplevoice');
   assert.strictEqual(g.ok, false);
   assert.strictEqual(g.reason, 'other');
-  assert.match(S.relayGateMessage(Object.assign({ engine: 'simplevoice', url: 'http://10.10.10.16:8787' }, g)), /at http:\/\/10\.10\.10\.16:8787 serves VoiceStudio, not SimpleVoice OBS/);
+  assert.match(S.relayGateMessage(Object.assign({ engine: 'simplevoice', url: 'http://192.168.50.16:8787' }, g)), /at http:\/\/192\.168\.50\.16:8787 serves VoiceStudio, not SimpleVoice OBS/);
   assert.strictEqual(S.checkRelayInfo(vsRelay, 'voicestudio').ok, true);
   assert.strictEqual(S.checkRelayInfo({ ok: true, name: 'SimpleVoice OBS Relay', kind: 'simplevoice', version: '1.1.0', protocol: 4 }, 'simplevoice').ok, true);
   const sv = S.relayGateMessage({ ok: false, reason: 'down', error: 'no answer', engine: 'simplevoice', url: 'http://127.0.0.1:8787' });
   assert.match(sv, /did not answer at http:\/\/127\.0\.0\.1:8787/);
   assert.match(sv, /pairing code/);
-  const vs = S.relayGateMessage({ ok: false, reason: 'down', error: 'no answer', engine: 'voicestudio', url: 'http://10.10.10.16:8787' });
-  assert.match(vs, /did not answer at http:\/\/10\.10\.10\.16:8787/);
+  const vs = S.relayGateMessage({ ok: false, reason: 'down', error: 'no answer', engine: 'voicestudio', url: 'http://192.168.50.16:8787' });
+  assert.match(vs, /did not answer at http:\/\/192\.168\.50\.16:8787/);
 });
 
 test('soundbites: a message of only known emotes is a soundbite message', () => {

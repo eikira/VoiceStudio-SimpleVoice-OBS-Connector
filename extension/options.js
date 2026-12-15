@@ -1474,7 +1474,7 @@
       if (note) text = note + '\n' + text;
       $('dbgText').value = text;
       return navigator.clipboard.writeText(text).then(function () {
-        setStatus($('dbgStatus'), local.length + ' messages copied. Paste them to Claude.', 'good');
+        setStatus($('dbgStatus'), local.length + ' messages copied.', 'good');
       }, function () {
         $('dbgText').select();
         setStatus($('dbgStatus'), 'Could not copy by itself: the text is shown below, select and copy it.', 'bad');
@@ -1541,6 +1541,22 @@
       if (bad) { $('gateText').textContent = 'NOT WORKING. ' + S.relayGateMessage(g); $('gateLink').href = S.relayPage(g.engine); $('gateLink').textContent = g.engine === 'simplevoice' ? 'Download SimpleVoice OBS' : 'Download the relay'; }
     });
   }
+  // Text the user has to type into the address bar (chrome://extensions, about:debugging) cannot be a link:
+  // each such <code class="cp"> gets a Copy button, so nothing has to be typed.
+  document.querySelectorAll('code.cp').forEach(function (code) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = 'Copy';
+    b.style.marginLeft = '6px';
+    b.style.padding = '1px 8px';
+    b.addEventListener('click', function () {
+      navigator.clipboard.writeText(code.textContent).then(function () {
+        b.textContent = 'Copied';
+        setTimeout(function () { b.textContent = 'Copy'; }, 1500);
+      }, function () { b.textContent = 'Not copied'; });
+    });
+    code.insertAdjacentElement('afterend', b);
+  });
   chrome.storage.onChanged.addListener(function (ch, area) { if (area === 'session' && ch.relayGate) showGate(); });
   showGate();
   chrome.runtime.sendMessage({ type: 'relaycheck', force: true }, function () { void chrome.runtime.lastError; });

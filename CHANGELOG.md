@@ -2,6 +2,16 @@
 
 Short overview of what changed. Versions before 0.0.5 were private test versions.
 
+## 0.4.2
+Needs the same relays as 0.4.1 (relay 0.2.0 or SimpleVoice OBS 1.2.0 for the role check; 0.2.1 and 1.2.2 recommended). Small fix release; no change in what the extension sends.
+
+- **Settings, Debug:** the two address-bar texts (`chrome://extensions`, `about:debugging#/runtime/this-firefox`) now have a **Copy** button, like every other text you have to type; the debug message no longer asks you to "paste it to Claude".
+- **Text:** the Settings page said "Sections 2, 4 and 5"; it now says "Sections 2 and 4" (the sections that exist). Comments in `lib/shared.js` and `background.js` name the right protocol and the files that use them.
+- **Cleanup:** the unused relay hint in the popup (markup and code) is gone.
+- **Tests:** the end-to-end test and the relay harness run on Windows (program name, profile folders, temporary folders removed afterwards); test addresses are neutral (`192.168.50.x`, `10.0.0.x`).
+- **Repository:** three per-system workflows became two (self-hosted runner and GitHub-hosted runner), each builds the Chrome and Firefox zips and makes a draft release. Licence text: GPL-3.0-or-later.
+- **Tested:** the 112 tests (including the end-to-end test against both real relays) pass on Linux (Ubuntu) and macOS (Apple Silicon); `node --check` of every script; `package.sh` ran on Linux in a scratch copy and made both zips. **Not verified:** a real chat of any platform, real Firefox, the Mozilla add-on page, the new workflows on GitHub (read and parsed only).
+
 ## 0.4.1
 Needs the same relays as 0.4.0 (relay 0.2.0 or SimpleVoice OBS 1.2.0 for the role check; older ones keep speaking). No relay change.
 

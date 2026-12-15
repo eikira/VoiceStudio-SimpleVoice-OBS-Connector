@@ -16,18 +16,18 @@ Viewers type a command and some text. The extension picks up the messages that s
 | **Browser** | Chrome (other Chromium browsers should work, untested) or Firefox 128 or newer |
 | **OBS Studio** | any recent version (Browser Source) |
 | **Chat** | Twitch, YouTube, Rumble or Kick chat open in your browser (normal page or popout) |
-| **Speech, setup A** | **[VoiceStudio](https://voicestudio.sh)** plus the **[VoiceStudio OBS Connector Relay](https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest)**, version 0.1.5 or newer (0.2.0 for the role check) |
-| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). version 1.1.0 or newer (1.2.0 for the OBS addresses and the role check) |
+| **Speech, setup A** | **[VoiceStudio](https://voicestudio.sh)** plus the **[VoiceStudio OBS Connector Relay](https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest)**, version 0.1.5 or newer (0.2.0 for the role check, 0.2.1 recommended) |
+| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). version 1.1.0 or newer (1.2.0 for the OBS addresses and the role check, 1.2.2 recommended) |
 
 The extension refuses to work without a running relay (or SimpleVoice OBS): the popup shows a red notice and the icon a red "!".
 
 ## Install
 
-1. Download `VoiceStudio-SimpleVoice-OBS-Connector-<version>.zip` from the [latest release](https://github.com/eikira/VoiceStudio-SimpleVoice-OBS-Connector/releases/latest) and unzip it. Keep the folder `VoiceStudio-SimpleVoice-OBS-Connector` somewhere permanent: Chrome uses the files in it directly.
+1. Download `VoiceStudio-SimpleVoice-OBS-Connector-<version>-Chrome.zip` from the [latest release](https://github.com/eikira/VoiceStudio-SimpleVoice-OBS-Connector/releases/latest) and unzip it. Keep the folder `VoiceStudio-SimpleVoice-OBS-Connector` somewhere permanent: Chrome uses the files in it directly.
 2. Chrome: `chrome://extensions` -> **Developer mode** -> **Load unpacked** -> choose that folder (the one with `manifest.json`).
 3. Install and start the relay (setup A) or SimpleVoice OBS (setup B).
 
-**Firefox** installs permanently only through the Mozilla add-on page (signed); it then updates by itself. For a test, unzip the Firefox zip, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on...** -> `manifest.json`. A temporary add-on, and its settings, are removed when Firefox closes: export your settings first (Settings -> 7).
+**Firefox** installs permanently only through the Mozilla add-on page (signed); it then updates by itself. For a test, unzip `VoiceStudio-SimpleVoice-OBS-Connector-<version>-Firefox.zip`, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on...** -> `manifest.json`. A temporary add-on, and its settings, are removed when Firefox closes: export your settings first (Settings -> 7).
 
 **Update:** download the new zip, unzip it over the old folder (or replace the old folder), then press **Reload** on the extension in `chrome://extensions`. Settings are kept as long as the folder is the same. Settings -> 6 shows when a new version exists and where the folder is. Nothing is installed automatically.
 
@@ -98,11 +98,11 @@ Chrome keeps the settings together with the extension: deleting the folder loses
 
 ## Develop
 
-Plain JavaScript, no build step, no libraries. Load the `extension/` folder with *Load unpacked*. Tests: `node --test tests/*.test.js` (Node 18+, no installs). Packages: `sh package.sh` (needs `zip` or 7-Zip). Details for contributors and AI assistants: [AGENTS.md](AGENTS.md).
+Plain JavaScript, no build step, no libraries. Load the `extension/` folder with *Load unpacked*. Tests: `node --test tests/*.test.js` (Node 18+, no installs). The end-to-end test starts the real relays and is skipped unless the environment variables `RELAY_BIN_VS` and `RELAY_BIN_SV` name the two built relay programs (VoiceStudio OBS Connector Relay and SimpleVoice OBS's relay). Packages: `sh package.sh` (needs `zip` or 7-Zip). Details for contributors and AI assistants: [AGENTS.md](AGENTS.md).
 
 ### Build on GitHub (Actions)
 
-Under *Actions* in the repository there are three workflows, `Build Extension for Linux`, `... for macOS` and `... for Windows`. **None of them starts by itself** (no push, tag or upload starts anything); open one in the left list, press *Run workflow* and choose. Each builds that system's download from the source in the repository and attaches the zip to the run (*Artifacts*). When the build is done, a **draft** release `v<version>` appears on the *Releases* page (or is filled, if a draft of that version exists; a zip of the same name is replaced) with the matching entry of `CHANGELOG.md` as its description and the zip attached; nothing is published until you press *Publish release*. Start the three one after another, not at the same moment, when you want all of them in one draft. The tests (those that need no relay) run in the Linux workflow (tick box). The Chrome and Firefox zips are the same on every system; the three workflows exist so you can start whichever you like. If one fails, the log of the failed step says why.
+Under *Actions* in the repository there are two workflows: `VoiceStudio+SimpleVoice OBS Connector build (self-hosted runner)` (a machine of your own registered as a runner with the default label) and `... (GitHub-hosted runner)`. **Neither starts by itself** (no push, tag or schedule starts anything, and nothing is pre-selected); open one in the left list and press *Run workflow*. One run builds the Chrome and Firefox zips from the source in the repository (they are the same on every system) and attaches them to the run (*Artifacts*). Then a **draft** release `v<version>` appears on the *Releases* page (or is filled, if a draft of that version exists; a zip of the same name is replaced) with the matching entry of `CHANGELOG.md` as its description; nothing is published until you press *Publish release*. The tick box *Run the tests before building* is off until you tick it; the end-to-end test is then skipped (the relays are not part of this repository). If a run fails, the log of the failed step says why.
 
 ## Support the project
 
@@ -110,4 +110,4 @@ Free and always will be. If it is useful, follow the channel, or donate via [Ko-
 
 ## Free and open source
 
-GNU General Public License v3.0 (see [LICENSE](LICENSE)), no warranty. Copyright (C) 2026 eikira. Inspired by [Social Stream Ninja](https://github.com/steveseguin/social_stream) (also GPL-3.0); the chat-page selectors were worked out by studying how it reads chat, no SSN code is included. Not affiliated with or endorsed by VoiceStudio, OBS Project, Social Stream Ninja, Twitch, YouTube, Rumble or Kick; those names belong to their owners.
+GNU General Public License v3.0 or any later version (GPL-3.0-or-later, see [LICENSE](LICENSE)), no warranty. Copyright (C) 2026 eikira. Inspired by [Social Stream Ninja](https://github.com/steveseguin/social_stream) (also GPL-3.0); the chat-page selectors were worked out by studying how it reads chat, no SSN code is included. Not affiliated with or endorsed by VoiceStudio, OBS Project, Social Stream Ninja, Twitch, YouTube, Rumble or Kick; those names belong to their owners.
