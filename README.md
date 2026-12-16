@@ -7,7 +7,7 @@ A Chrome and Firefox extension that **reads stream chat aloud with your own voic
     chat:  !voice hello everyone      ->  the voice linked to !voice says "hello everyone"
     chat:  :choppa:                   ->  the sound clip of the emote :choppa: plays (SimpleVoice OBS)
 
-Viewers type a command and some text. The extension picks up the messages that start with one of your commands, sends the text to VoiceStudio or SimpleVoice OBS on your own computer, and the voice plays in your stream through an OBS Browser Source. Every command has its own voice and speed. Optionally it reads **every chat line**, and it can play **soundbites** (a sound clip per emote). By default everything else in chat is ignored.
+Viewers type a command and some text. The extension picks up the messages that start with one of your commands, sends the text to VoiceStudio or SimpleVoice OBS on your own computer, and the voice plays in your stream through an OBS Browser Source. Every command has its own voice. Optionally it reads **every chat line**, and it can play **soundbites** (a sound clip per emote). By default everything else in chat is ignored.
 
 ## What you need
 
@@ -16,8 +16,8 @@ Viewers type a command and some text. The extension picks up the messages that s
 | **Browser** | Chrome (other Chromium browsers should work, untested) or Firefox 128 or newer |
 | **OBS Studio** | any recent version (Browser Source) |
 | **Chat** | Twitch, YouTube, Rumble or Kick chat open in your browser (normal page or popout) |
-| **Speech, setup A** | **[VoiceStudio](https://voicestudio.sh)** plus the **[VoiceStudio OBS Connector Relay](https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest)**, version 0.1.5 or newer (0.2.0 for the role check, 0.2.1 recommended) |
-| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). version 1.1.0 or newer (1.2.0 for the OBS addresses and the role check, 1.2.2 recommended) |
+| **Speech, setup A** | **[VoiceStudio](https://voicestudio.sh)** plus the **[VoiceStudio OBS Connector Relay](https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest)**, version 0.1.5 or newer (0.2.0 for the role check, 0.2.5 recommended, needed for the chat overlay) |
+| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). version 1.1.0 or newer (1.2.0 for the OBS addresses and the role check, 1.2.5 recommended, needed for the chat overlay) |
 
 The extension refuses to work without a running relay (or SimpleVoice OBS): the popup shows a red notice and the icon a red "!".
 
@@ -27,9 +27,9 @@ The extension refuses to work without a running relay (or SimpleVoice OBS): the 
 2. Chrome: `chrome://extensions` -> **Developer mode** -> **Load unpacked** -> choose that folder (the one with `manifest.json`).
 3. Install and start the relay (setup A) or SimpleVoice OBS (setup B).
 
-**Firefox** installs permanently only through the Mozilla add-on page (signed); it then updates by itself. For a test, unzip `VoiceStudio-SimpleVoice-OBS-Connector-<version>-Firefox.zip`, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on...** -> `manifest.json`. A temporary add-on, and its settings, are removed when Firefox closes: export your settings first (Settings -> 7).
+**Firefox** installs permanently only through the Mozilla add-on page (signed); it then updates by itself. For a test, unzip `VoiceStudio-SimpleVoice-OBS-Connector-<version>-Firefox.zip`, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on...** -> `manifest.json`. A temporary add-on, and its settings, are removed when Firefox closes: export your settings first (Settings -> 8).
 
-**Update:** download the new zip, unzip it over the old folder (or replace the old folder), then press **Reload** on the extension in `chrome://extensions`. Settings are kept as long as the folder is the same. Settings -> 6 shows when a new version exists and where the folder is. Nothing is installed automatically.
+**Update:** download the new zip, unzip it over the old folder (or replace the old folder), then press **Reload** on the extension in `chrome://extensions`. Settings are kept as long as the folder is the same. Settings -> 7 shows when a new version exists and where the folder is. Nothing is installed automatically.
 
 **Coming from 0.1.1:** the folder name changed, so Chrome sees a new extension. Once: Settings -> Backup -> Export in the old one, load the new folder, then Import.
 
@@ -42,10 +42,27 @@ One row of five address buttons: **global**, Rumble, YouTube, Twitch, Kick. A cl
 1. Click the extension icon -> **Settings**.
 2. **Pairing with Speechrelay** (top section, required): start the relay (VoiceStudio OBS Connector Relay for VoiceStudio, or SimpleVoice OBS). Its page shows a **secret** and a **pairing code** (the code also holds the relay's address). Paste one of them into the first line and click **Connect**. Everything below stays locked until the relay accepts the secret, and nothing is spoken before that. The extension can never read or reset the secret; *Forget secret* only removes it here. Which program makes the speech is chosen in the same section (**Detect** or the relay's own answer selects it).
 3. **1. OBS addresses:** in OBS add a Browser Source with an address shown there (it holds only an ID). With SimpleVoice OBS there is a **global** address (all platforms) and one per platform (Rumble, YouTube, Twitch, Kick); with VoiceStudio there is one address. *Refresh* asks the relay again; the last list is kept. *New ID* asks the relay for a new address (the old one stops working; paste the new one into OBS again). Do not tick "Shutdown source when not visible".
-4. **2. Commands and voices:** **Load voices**, add a command (up to 8 characters, the `!` is added for you) and pick a voice. **Test** plays a sample in OBS. After switching program, load the voices again. Each program keeps its own commands and voices.
+4. **3. Commands and voices:** **Load voices**, add a command (up to 8 characters, the `!` is added for you) and pick a voice. **Test** plays a sample in OBS. After switching program, load the voices again. Each program keeps its own commands and voices.
 5. **Save**, open your chat (open tabs are picked up automatically) and use the popup's **Send test**.
 
 The relay and SimpleVoice OBS are separate: the standalone relay serves VoiceStudio only, SimpleVoice OBS has its own relay, and both use port 8787, so only one runs at a time. The relay finds VoiceStudio itself (default `http://127.0.0.1:3900`, set on the relay). A relay on another computer: paste its pairing code (it sets the address) and allow the browser's permission question.
+
+## Chatmaker: the chat on stream
+
+**2. Chatmaker** shows the chat of all four sites in OBS. Tick *Show chat lines in the chat overlay*, click **Save**, then add one of the **Chat** addresses from section 1 as its own Browser Source (size of your canvas). The relay must be 0.2.5 or SimpleVoice OBS 1.2.5 or newer (relay protocol 6).
+
+- **Looks:** pick one of the **48 presets** (six groups: classic lists, retro and tech, cards and bubbles, moving chat, broadcast and focus, corner and minimal), then change it. *Lines* decides what is shown, in which order and where: the lines of a message, the place of the avatar, which badges, a **left, center and right section in every line** (drag pieces into L, C or R, for example the amount left and the time right on one line; a line you have not arranged follows *Chat: left, center or right*), and **top / middle / bottom for every single item** (buttons T M B on each piece), so a small time can sit level with a large name. The first row chooses where the avatar sits. Where chat comes from, the top or the bottom, is set by *Motion* alone. **Fill the whole box** (on) keeps the oldest message and cuts it off at the edge, so no empty room is left; off shows only whole messages. On *Look* each item has one section with all its options: sizes, fonts, colours, the avatar (size, shape, outline), badge style, time, names, and an **outline around the letters** of name, message, time, badges and donation amount. *Motion, Donations* and *Filters+Notification sound* cover the rest.
+- **The page:** in a wide window the tabs, the switches and a large preview are on the left, the settings of the tab on the right; only they scroll. The preview fills its room and shows the size you pick.
+- **No voice program:** with the standalone relay running but no VoiceStudio behind it, everything that needs a voice is gray until VoiceStudio answers, and nothing is sent to be spoken. A box above the gray settings says why and suggests SimpleVoice OBS. With SimpleVoice OBS's engine set to **None**, the voice and soundbite settings are gray the same way. The chat overlay works without a voice.
+- **Presets:** **Save preset as…** (next to Save) keeps the look under a name of your own. The built-in presets are never changed, and it asks before replacing one of yours. A preset changes your notification sound only if you saved it with sound.
+- **Donations** are pinned against the chat and look like every other message: same lines, same order, same *Look* settings. Only the colour of the box says how much it was. Per amount range you set: from which amount, the box colour (one solid colour), its opacity, a glow around it (the same colour, brighter, or none), how long it stays pinned and whether its sender *May post links*. When the pin ends, the donation joins the chat and stays or leaves like any message (*Motion -> Remove after*). Pins take at most half the height of the source; a long one is shortened with "…". The **amount** is its own item under *Lines* ("for $5"; *Show the type name* on the *Donations* tab makes it "Rant for $5" or "Super Chat for $5").
+- **Donation voice:** *Donations* tab, *Always read donations with this voice*. It is read through the **global** address, so viewers hear it. The voice says amounts in English words ("nineteen dollars and ninety nine cents"), because voices stumble over "$19.99"; the overlay shows the figures. Numbers inside a viewer's message are read as typed.
+- **Beeps are only for you:** in OBS tick *Control audio via OBS* on the chat source and set *Audio Monitoring* to **Monitor Only**. The chat shown on the global address never beeps.
+- **Chat controls (pin, unpin, delete):** copy the **Chat controls** address from section 1 into OBS under *Docks -> Custom Browser Docks*, or open it in a browser tab, on any PC in the relay's own network (also the one that runs it). The address holds a **control key**; **New key** (next to it) replaces it and the old address stops working. Copy the address again after **New ID** or **New key**, and click Save first. It lists the chat lines that arrive while it is open. A message you pin stays until you unpin it, then it is back in the chat. Delete removes it from your overlay only, not from the platform. Viewers never see the controls.
+- **Links:** anything starting with http://, https:// or www. shows as **[Link]**, except from those who may post links: mods and the channel owner (default), a donation range with *May post links*, or everyone. *No links from anybody* beats all of these (*Look -> Links*). A bare address such as example.com still shows. The voice says "link" instead of the address.
+- **Removed messages:** a message a moderator deletes also leaves the overlay. You delete it in the platform's own chat (on Rumble: the three dots on the message). **Clear overlay** empties the screen.
+- **Test:** *Send test line* and *Send test donation* send made-up, always different lines. They follow the rules under *6. Behavior*: nothing is sent while the extension is switched off, and they are cut to *Max characters per message*.
+- **Length:** *6. Behavior -> Max characters per message* (default 190) is the longest a message is ever shown or spoken, donations and test lines included. A cut message on the overlay ends in "…"; an emote counts with the length of its name. The name, the amount and the words that introduce a donation are not counted. The field also works without a voice program.
 
 ## Who may use a voice or a soundbite
 
@@ -62,28 +79,32 @@ A soundbite is a short sound clip (up to 15 seconds) for an emote written like `
 - **Manage:** *Load soundbites* lists them with play test, rename, remove (click twice) and the level. Adding and managing need the pairing secret; the buttons stay gray until it is saved.
 - **Spam protection:** the same clip plays at most once every 20 seconds, no matter who writes it, and a different clip waits 10 seconds after any clip. A clip that has to wait is skipped, the rest of the message stays. Both numbers can be changed or set to 0, which is not recommended.
 - A message with several clips and text plays in the written order as one piece (at most 6 clips, 30 seconds).
-- With VoiceStudio there are no soundbites: section 3 is folded and unusable.
+- With VoiceStudio there are no soundbites: section 4 is folded and unusable.
+
+## Known emotes
+
+On Rumble the extension learns which picture belongs to which emote name, so it can read emotes in chat. Only names are kept, no pictures. The popup shows how many are known; **Clear** there clears nothing but opens *6. Behavior*, where they are listed by the channel that owns them ("Rumble, for every channel" for the site-wide ones). Tick channels (**Select all** / **Unselect all**) and press **Forget selected**, or press **Forget all emotes**, which asks first. Emotes learned by an earlier version show as "Channel unknown" until you load their stream again. A forgotten emote is learned again the next time you load a stream that has it; until then its soundbite does not play. Your soundbites are not touched.
 
 ## Chat structure loader and structure logger
 
-*2. Commands and voices -> Chat structure loader* checks that a chat page still shows the name, the message and the roles where the extension reads them: *Load* reads the page source (Rumble only), *Open in a tab* looks at real chat rows (all four sites; the tab closes by itself). *Debug -> Structure logger* (tick box) writes down the same per platform over time, with anything unexpected marked; *Export* saves it as a text file, *Clear* empties it, and "Only the last 30 days" keeps it short. Neither changes who may use what, and no chat names are kept.
+*3. Commands and voices -> Chat structure loader* checks that a chat page still shows the name, the message and the roles where the extension reads them: *Load* reads the page source (Rumble only), *Open in a tab* looks at real chat rows (all four sites; the tab closes by itself). *Debug -> Structure logger* (tick box) writes down the same per platform over time, with anything unexpected marked; *Export* saves it as a text file, *Clear* empties it, and "Only the last 30 days" keeps it short. Neither changes who may use what, and no chat names are kept.
 
 ## Add a voice (SimpleVoice OBS, graphics card engine)
 
-In section 2: send a recording of one clear speaker (3 to 10 seconds work best, up to 20 are accepted; at most 50 MB). SimpleVoice OBS writes down the words, you check them, then save the voice. One at a time; the block stays folded until the graphics card engine runs and the relay is paired.
+In section 3: send a recording of one clear speaker (3 to 10 seconds work best, up to 20 are accepted; at most 50 MB). SimpleVoice OBS writes down the words, you check them, then save the voice. One at a time; the block stays folded until the graphics card engine runs and the relay is paired.
 
 ## Read all chat (optional)
 
-Section 4. Every chat line is read, not only commands; lines starting with `!` stay commands. Choose one fixed voice, a random voice per message, or a random voice per chatter (kept for the session). Optionally say the chatter's name first ("Paul says: ...") with its own voice. Not read: links, lines of only emotes, unknown `!` lines (switchable), ignored names (bots) and lines with a blocked word. Protection: a cooldown per chatter and a limit of waiting lines. Everything typed in chat is spoken on your stream, so use the block lists and keep your platform's rules.
+Section 5. Every chat line is read, not only commands; lines starting with `!` stay commands. Choose one fixed voice, a random voice per message, or a random voice per chatter (kept for the session). Optionally say the chatter's name first ("Paul says: ...") with its own voice. Not read: links, lines of only emotes, unknown `!` lines (switchable), ignored names (bots) and lines with a blocked word. Protection: a cooldown per chatter and a limit of waiting lines. Everything typed in chat is spoken on your stream, so use the block lists and keep your platform's rules.
 
 ## Backup
 
-Chrome keeps the settings together with the extension: deleting the folder loses them. **Settings -> 7** exports everything (commands, voices, options, addresses and the OBS ID) to one file and imports it again. The pairing secret is never exported. The relays have their own backup (SimpleVoice OBS: page *Backup & restore*; the standalone relay: its settings page). Keep the file private.
+Chrome keeps the settings together with the extension: deleting the folder loses them. **Settings -> 8** exports everything (commands, voices, options, addresses and the OBS ID) to one file and imports it again. The pairing secret is never exported. The relays have their own backup (SimpleVoice OBS: page *Backup & restore*; the standalone relay: its settings page). Keep the file private.
 
 ## Privacy
 
 - Chat, commands and settings go only to your relay, VoiceStudio or SimpleVoice OBS, never to a server of mine.
-- **Update check:** at most once a day the extension asks `api.github.com` which release is newest (a public page; GitHub sees your IP address). Switch it off in Settings -> 6.
+- **Update check:** at most once a day the extension asks `api.github.com` which release is newest (a public page; GitHub sees your IP address). Switch it off in Settings -> 7.
 - Only messages starting with `!` (or holding a soundbite emote) are looked at, unless *Read all chat* is on.
 - Access: the four chat sites and `127.0.0.1` / `localhost`. A relay on another computer is contacted only after you allow that address. The pairing secret goes only to your relay.
 

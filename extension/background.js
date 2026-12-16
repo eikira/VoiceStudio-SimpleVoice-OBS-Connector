@@ -3,8 +3,9 @@
  * Chrome runs it as a service worker and loads lib/shared.js here. Firefox runs it as an event page
  * and loads lib/shared.js first through the manifest (background.scripts).
  */
-if (typeof importScripts === 'function') importScripts('lib/shared.js');
+if (typeof importScripts === 'function') importScripts('lib/chatmaker.js', 'lib/shared.js');
 const S = self.VSShared;
+const VC = self.VSChat;
 
 async function getConfig() {
   const { config } = await chrome.storage.local.get('config');
@@ -93,7 +94,32 @@ async function relayReady(cfg, force) {
   return next.ok;
 }
 
+// Is a program that makes speech behind the relay? SimpleVoice OBS is its own relay. The standalone relay only passes
+// calls on to VoiceStudio, so VoiceStudio is asked through it.
+let voiceState = { ok: false, at: 0, url: '' };
+async function voiceReady(cfg, force) {
+  const simple = S.isSimpleVoice(cfg);
+  const url = S.trimUrl(cfg.relayUrl);
+  if (!force && voiceState.url === url && Date.now() - voiceState.at < (voiceState.ok ? 8000 : 3000)) return voiceState.ok;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
+  let ok = false;
+  try {
+    // SimpleVoice OBS has its own voice, unless its engine is set to None (no voice and no soundbites)
+    if (simple) ok = (await (await fetch(url + '/info', { cache: 'no-store', signal: ctrl.signal })).json()).engine !== 'off';
+    else ok = (await S.relayFetch(await getSecret(), url + '/vs/health', { cache: 'no-store', signal: ctrl.signal })).ok;
+  } catch (e) { ok = simple; /* no answer: VoiceStudio is not connected; SimpleVoice is found out by the send itself */ } finally { clearTimeout(timer); }
+  voiceState = { ok, at: Date.now(), url };
+  return ok;
+}
+
 async function postToRelay(cfg, payload, D) {
+  if (!(await voiceReady(cfg))) {
+    const error = S.isSimpleVoice(cfg) ? 'The engine of SimpleVoice OBS is set to None.' : 'VoiceStudio is not connected to the relay.';
+    if (D) D.why = 'no voice program';
+    await saveStats({ lastError: 'Not read: ' + error });
+    return { ok: false, error };
+  }
   if (D) { D.t.bs = Date.now(); payload.dbg = { n: D.n, t: Object.assign({}, D.t) }; }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 4000);
@@ -188,7 +214,7 @@ async function mayUse(cfg, mapping, msg) {
 const recentChat = new Map();
 function isDuplicate(msg) {
   const now = Date.now();
-  const key = [msg.platform, msg.user, msg.text].join('|');
+  const key = [msg.platform, msg.user, msg.text, msg.don ? msg.don.kind + msg.don.text + msg.don.count : ''].join('|');
   recentChat.forEach((t, k) => { if (now - t > 3000) recentChat.delete(k); });
   if (recentChat.has(key)) return true;
   recentChat.set(key, now);
@@ -309,6 +335,156 @@ async function dbgSave(D) {
   } catch (e) { /* the log is only for testing */ }
 }
 
+// ---- Chat overlay (Settings > Chatmaker): every chat line, not only commands, goes to the chat page in OBS ----------
+// The chat page listens to its own ID (cfg.chat.id) on the relay's event stream and only draws. The relay passes on just
+// text, voice, model, user, platform, command and kind, so how the line looks (colour, avatar, badges, emote pictures)
+// travels packed inside the text (lib/chatmaker.js packLine). A voice is required by the relay; "-" is not read by
+// anything, because no speech page listens to this ID. Lines are sent in order, one at a time, without holding up speech.
+let chatFwd = Promise.resolve();
+let chatStatLast = { ok: null, at: 0 };
+// What the settings page shows ("OBS is connected" / the last error). Written when it changes, else at most every 5 seconds.
+async function saveChatStat(ok, listeners, error) {
+  const now = Date.now();
+  if (chatStatLast.ok === ok && now - chatStatLast.at < 5000) return;
+  chatStatLast = { ok, at: now };
+  await chrome.storage.session.set({ chatStat: { at: now, ok, listeners: typeof listeners === 'number' ? listeners : null, error: error || '' } });
+}
+// The rooms of the chat: all platforms together (chat.id), one room per platform (chat.id-<platform>) and, when
+// "also on the global address" is on, the global overlay (its ID is cfg.overlayId). The relay keeps one look per room.
+function chatRooms(cfg) {
+  const rooms = [cfg.chat.id].concat(VC.PLATFORMS.map((p) => VC.roomId(cfg.chat, p)));
+  if (cfg.chat.global && cfg.overlayId) rooms.push(cfg.overlayId);
+  return rooms;
+}
+let chatPushed = '';
+// Tells the relay the look of the chat (once per change). Sets the rooms of the chat; takes it off the global address when that switch is off.
+async function pushChatStyle(cfg) {
+  const sig = [S.trimUrl(cfg.relayUrl), cfg.chat.id, cfg.chat.ck || '', cfg.chat.global ? cfg.overlayId : '-', JSON.stringify(VC.styleDiff(cfg.chat.s))].join('|');
+  if (sig === chatPushed) return { ok: true };
+  const url = S.trimUrl(cfg.relayUrl) + '/v1/chat/style';
+  const secret = await getSecret();
+  const style = VC.styleDiff(cfg.chat.s);
+  const calls = [{ ids: chatRooms(cfg), style, key: cfg.chat.ck || undefined }];
+  if (!cfg.chat.global && cfg.overlayId) calls.push({ ids: [cfg.overlayId], style: null });
+  for (const body of calls) {
+    const res = await S.relayFetch(secret, url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) { if (res.status === 401) gate = { ok: null, at: 0, url: '', engine: '' }; return { ok: false, error: 'Relay answered ' + res.status + ' for the chat look.' }; }
+  }
+  chatPushed = sig;
+  return { ok: true };
+}
+
+// Sends one chat line (a "chatline": no voice, never spoken) to the chat rooms. Returns { ok, listeners, error }.
+async function sendChatLine(cfg, msg) {
+  if (!(await relayReady(cfg))) return { ok: false, error: 'The relay is not ready (see the pairing page).' };
+  if (!(gate.protocol >= S.RELAY_CHAT_PROTOCOL)) return { ok: false, error: 'The relay is too old for the chat overlay. Update the relay.' };
+  const pushed = await pushChatStyle(cfg).catch((e) => ({ ok: false, error: String(e.message || e) }));
+  if (!pushed.ok) { await saveChatStat(false, null, pushed.error); return pushed; }
+  const plat = VC.PLATFORMS.indexOf(msg.platform) !== -1 ? msg.platform : '';
+  const to = [];
+  if (plat) to.push(VC.roomId(cfg.chat, plat));
+  if (cfg.chat.global && cfg.overlayId) to.push(cfg.overlayId);
+  // nothing is shown longer than "Max characters per message"
+  const whole = msg.rich && Array.isArray(msg.rich.p) && msg.rich.p.length ? msg.rich.p : [String(msg.text || '')];
+  const short = Object.assign({}, msg, { rich: Object.assign({}, msg.rich, { p: VC.cutParts(whole, cfg.maxChars) }) });
+  const payload = { kind: 'chatline', text: VC.packLine(short), user: String(msg.user || '').slice(0, 60), platform: String(msg.platform || ''), to };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  let out;
+  try {
+    const res = await S.relayFetch(await getSecret(), S.trimUrl(cfg.relayUrl) + '/send?id=' + encodeURIComponent(cfg.chat.id), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: ctrl.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) gate = { ok: null, at: 0, url: '', engine: '' };
+    out = res.ok && data.ok ? { ok: true, listeners: data.listeners } : { ok: false, error: 'Relay answered ' + res.status };
+  } catch (e) {
+    out = { ok: false, error: e.name === 'AbortError' ? 'Relay did not answer' : (e.message || String(e)) };
+  } finally {
+    clearTimeout(timer);
+  }
+  await saveChatStat(out.ok, out.listeners, out.error);
+  return out;
+}
+
+function forwardChat(cfg, msg) {
+  const chat = cfg.chat;
+  if (!chat || !chat.on || !chat.id || !msg.rich) return;
+  if (chat.plats && chat.plats[msg.platform] === false) return; // this platform is switched off for the chat
+  chatFwd = chatFwd.then(() => sendChatLine(cfg, msg)).catch(() => {});
+}
+
+// The amount as a number (100 bits are about one dollar).
+function cleanDonation(don) {
+  const text = String((don && don.text) || '');
+  // only money counts as an amount (a membership milestone has a number in its words too)
+  const money = don && ['rant', 'superchat', 'sticker', 'bits'].indexOf(don.kind) !== -1;
+  const amount = money ? VC.amountOf(text) / (don.kind === 'bits' ? 100 : 1) : 0;
+  return VC.cleanDon(Object.assign({}, don, { amount }));
+}
+
+// The donation voice: "Name donated $5: message", only on the global OBS address, never dropped by the chat queue.
+async function speakDonation(cfg, msg, D) {
+  const voice = cfg.chat.dv.voice || cfg.allVoice || ((cfg.mappings || []).find((m) => m.voice) || {}).voice;
+  if (!voice) { await saveStats({ lastError: 'Donation voice: choose a voice in the Chatmaker.' }); return dbgEnd(D, 'dropped: no donation voice'); }
+  // notices carry the site's own sentence as their text: only what a person wrote with money is read
+  const written = ['rant', 'superchat', 'bits'].indexOf(msg.don.kind) !== -1 ? String(msg.text || '').replace(/^!\S+\s*/, '') : '';
+  const line = written ? S.allLine(cfg, written) : { ok: false };
+  const spoken = String(msg.user || 'Someone') + ' ' + VC.donSpoken(msg.don, msg.platform) + (line.ok ? ': ' + line.text : '');
+  if (!(await relayReady(cfg))) return dbgEnd(D, 'dropped: relay not ready');
+  const payload = S.buildChatPayload(cfg, spoken, voice, { user: msg.user, platform: msg.platform }, false);
+  delete payload.kind;
+  delete payload.maxQueue;
+  payload.gain = cfg.chat.dv.vol;
+  await postToRelay(cfg, payload, D);
+}
+
+// Orders for the chat page: remove these lines, or all of them. They go to every chat room.
+async function sendChatControl(order) {
+  const cfg = await getConfig();
+  if (!cfg.chat || !cfg.chat.on || !cfg.chat.id) return { ok: false, error: 'Switch the chat overlay on and click Save first.' };
+  if (!(await relayReady(cfg)) || !(gate.protocol >= S.RELAY_CHAT_PROTOCOL)) return { ok: false, error: 'The relay is not ready or too old for the chat overlay.' };
+  const to = chatRooms(cfg).filter((id) => id !== cfg.chat.id);
+  const payload = { kind: 'chatline', text: JSON.stringify(Object.assign({ v: 1 }, order)), user: '', platform: '', to };
+  try {
+    const res = await S.relayFetch(await getSecret(), S.trimUrl(cfg.relayUrl) + '/send?id=' + encodeURIComponent(cfg.chat.id), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    return res.ok ? { ok: true } : { ok: false, error: 'Relay answered ' + res.status };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+}
+function removeChatLines(ids) {
+  chatFwd = chatFwd.then(async () => {
+    const cfg = await getConfig();
+    if (cfg.chat && cfg.chat.removeDeleted !== false) await sendChatControl({ x: ids });
+  }).catch(() => {});
+}
+
+// "Send test line" in Settings > Chatmaker: one made-up line through the same path (also pushes the look).
+async function chatTest(donation) {
+  const cfg = await getConfig();
+  if (!cfg.chat || !cfg.chat.id) return { ok: false, error: 'Click Save first.' };
+  if (!cfg.enabled) return { ok: false, error: 'The extension is switched off (6. Behavior).' };
+  const m = VC.randomLine({ donation: !!donation });
+  const msg = {
+    user: m.user, platform: m.platform, don: m.don, lid: 'test-' + Date.now(), text: m.parts.map((p) => (p.t === 't' ? p.v : p.a)).join(''),
+    rich: { c: m.color, b: m.badges.map((b) => ({ l: b.type, u: '' })), p: m.parts.map((p) => (p.t === 't' ? p.v : { u: p.u, a: p.a })) }
+  };
+  const out = await sendChatLine(cfg, msg);
+  if (msg.don && cfg.chat.dv && cfg.chat.dv.on) await speakDonation(cfg, msg, null);
+  return out;
+}
+
+// When the look is saved, the relay is told at once (not only with the next chat line).
+try {
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area !== 'local' || !ch.config) return;
+    getConfig().then((cfg) => { if (cfg.chat && cfg.chat.on && cfg.chat.id && cfg.enabled) return relayReady(cfg).then((ok) => ok && gate.protocol >= S.RELAY_CHAT_PROTOCOL && pushChatStyle(cfg)); }).catch(() => {});
+  });
+} catch (e) { /* tests without it */ }
+
 // ---- Structure logger (Debug): what the chat readers find on each platform ------------------------------------
 // The chat pages count their findings and send them every 30 seconds while the logger is switched on (structOn).
 // One write at a time, so two pages at once do not overwrite each other. "Only the last 30 days" (struct30, on by
@@ -345,7 +521,15 @@ async function handleChatInner(msg, D) {
   const cfg = await getConfig();
   dbgMark(D, 'bc');
   if (!cfg.enabled || !cfg.overlayId) return dbgEnd(D, 'dropped: extension off');
-  if (S.isIgnoredName(cfg, msg.user)) return dbgEnd(D, 'dropped: ignored name'); // completely ignored (bots and so on)
+  if (S.isIgnoredName(cfg, msg.user)) return dbgEnd(D, 'dropped: ignored name'); // completely ignored: not read, not shown, no beep
+  if (msg.don) msg = Object.assign({}, msg, { don: cleanDonation(msg.don) });
+  forwardChat(cfg, msg); // the chat overlay shows every other line; what is read aloud is decided below
+  if (msg.don) {
+    // With the donation voice on, it reads every donation (also one that holds a command). Without it, the words
+    // of a rant, Super Chat or cheer are treated like any chat line; notices (subs, gifts, raids) are not read.
+    if (cfg.chat && cfg.chat.dv && cfg.chat.dv.on) return speakDonation(cfg, msg, D);
+    if (['rant', 'superchat', 'bits'].indexOf(msg.don.kind) === -1) return dbgEnd(D, 'dropped: a notice, not a chat line');
+  }
   msg = Object.assign({}, msg, { text: await restrictEmotes(cfg, msg) });
   dbgMark(D, 'bl');
   msg = Object.assign({}, msg, { text: await limitClips(msg.text) });
@@ -377,7 +561,8 @@ async function handleChatInner(msg, D) {
     // The relay says nothing for a clip, but the request carries a voice like every other one.
     const first = (cfg.mappings || []).find((m) => m.voice);
     const voice = cfg.allVoice || (first && first.voice) || 'default';
-    const clipText = isOnly ? S.cleanText(msg.text) : S.emoteTokens(msg.text, sbNames).join(' ');
+    const clips = isOnly ? S.cleanText(msg.text) : S.emoteTokens(msg.text, sbNames).join(' ');
+    const clipText = Array.from(clips).slice(0, cfg.maxChars).join('');
     await postToRelay(cfg, S.buildChatPayload(cfg, clipText, voice, { user: msg.user, platform: msg.platform }, false), D);
     return;
   }
@@ -413,9 +598,10 @@ async function handleChatInner(msg, D) {
 async function handleTest() {
   const cfg = await getConfig();
   if (!(await relayReady(cfg, true))) return { ok: false, error: S.relayGateMessage(gate) };
+  if (!cfg.enabled) return { ok: false, error: 'The extension is switched off (6. Behavior).' };
   const mapping = (cfg.mappings || []).find((m) => m.command && m.voice);
   if (!mapping) return { ok: false, error: 'Add a command and voice first.' };
-  const result = { mapping, command: S.normalizeCommand(mapping.command), spoken: 'This is a test of the command !' + S.normalizeCommand(mapping.command) + '.' };
+  const result = { mapping, command: S.normalizeCommand(mapping.command), spoken: Array.from('This is a test of the command !' + S.normalizeCommand(mapping.command) + '.').slice(0, cfg.maxChars).join('') };
   return postToRelay(cfg, S.buildPayload(cfg, result, { user: 'test', platform: 'extension' }));
 }
 
@@ -595,8 +781,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     getConfig().then((cfg) => relayReady(cfg, !!msg.force)).then(() => sendResponse({ ok: true, gate }), () => sendResponse({ ok: false }));
     return true;
   }
+  if (msg.type === 'voicestate') {
+    getConfig().then((cfg) => relayReady(cfg).then((ok) => ok && voiceReady(cfg, true))).then((voice) => sendResponse({ voice: !!voice }), () => sendResponse({ voice: false }));
+    return true;
+  }
   if (msg.type === 'obsurls') {
     obsUrls({ force: !!msg.force }).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+    return true;
+  }
+  if (msg.type === 'chatdel') {
+    // only a chat page may remove lines
+    if (sender.tab && Array.isArray(msg.ids)) removeChatLines(msg.ids.slice(0, 50).map((x) => String(x).slice(0, 40)));
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (msg.type === 'chatclear') {
+    sendChatControl({ xa: 1 }).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'chattest') {
+    chatTest(msg.donation).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }
   if (msg.type === 'obsnewid') {

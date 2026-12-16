@@ -175,8 +175,8 @@
     return row;
   }
 
-  // A level other than "Everyone" works from the badges in the chat; the relay's role check is the extra check.
-  var WHO_NOTE = 'Uses the badges in the chat. The relay\'s platform connection (if set up) is the extra check.';
+  // A level other than "Everyone" works from the badges in the chat; the relay's role check is asked when they are not enough.
+  var WHO_NOTE = 'Uses the badges in the chat. If they are not enough, the relay is asked (platform connection, if set up).';
   function syncWho() {
     document.querySelectorAll('#mappings .row').forEach(function (r) {
       var sel = r.querySelector('select.who');
@@ -197,9 +197,9 @@
     };
   }
 
-  // ---- section 4: read all chat ------------------------------------------------------------
+  // ---- section 5: read all chat ------------------------------------------------------------
   var allVoicePicker = null, allNamePicker = null, poolSel = {}, poolNames = {};
-  // The setups of both programs (sections 2 and 4). The one on the page is `shownEngine`; its values are read from the page.
+  // The setups of both programs (sections 3 and 5). The one on the page is `shownEngine`; its values are read from the page.
   var profiles = {}, shownEngine = 'voicestudio';
 
   function renderPool() {
@@ -297,7 +297,7 @@
     $('sbWhy').hidden = sv;
     document.querySelectorAll('.engName').forEach(function (el) { el.textContent = engName(); });
     if (changedByUser) {
-      // Each program keeps its own sections 2 and 4: keep what is on the page for the old one, show the other one's.
+      // Each program keeps its own sections 3 and 5: keep what is on the page for the old one, show the other one's.
       profiles[shownEngine] = S.profileOf(collect());
       shownEngine = curEngine();
       fillProfile(profiles[shownEngine]);
@@ -323,6 +323,8 @@
       cooldownSec: Math.max(0, Math.min(3600, parseInt($('cooldown').value, 10) || 0)),
       updateCheck: $('updateCheck').checked
     }, collectReadAll());
+    cfg.chat = window.ChatmakerUI.collect();
+    if (dvPicker) cfg.chat.dv = { on: $('dvOn').checked, voice: dvPicker.get(), voiceName: dvPicker.getName(), vol: parseFloat($('dvVol').value) || 1 };
     cfg.profiles = {};
     S.ENGINES.forEach(function (e) { cfg.profiles[e] = e === cfg.engine ? S.profileOf(cfg) : profiles[e] || S.defaultProfile(); });
     return cfg;
@@ -341,8 +343,8 @@
       seen[m.command] = true;
     }
     if (cfg.readAll) {
-      if (cfg.allVoiceMode === 'fixed' && !cfg.allVoice) return 'Read all chat: choose the fixed voice (section 4).';
-      if (cfg.allVoiceMode !== 'fixed' && !cfg.allVoices.length) return 'Read all chat: tick at least one voice for the randomizer (section 4).';
+      if (cfg.allVoiceMode === 'fixed' && !cfg.allVoice) return 'Read all chat: choose the fixed voice (section 5).';
+      if (cfg.allVoiceMode !== 'fixed' && !cfg.allVoices.length) return 'Read all chat: tick at least one voice for the randomizer (section 5).';
     }
     return '';
   }
@@ -460,8 +462,41 @@
       setStatus($('relayStatus'), state === 'down' ? '' : '', 'muted');
     }
     gateLocks();
+    checkVoice();
     if (hasSecret && lastState !== 'ready') { checkVoiceUpload(); }
     lastState = state;
+  }
+
+  // Everything that needs a voice is gray while no voice program is connected. SimpleVoice OBS is its own relay; the
+  // standalone relay only passes calls on to VoiceStudio. (Without a pairing the whole page is locked already.)
+  // engineOff: SimpleVoice OBS with its engine set to None, so no voice and no soundbites.
+  function voiceLocks(voice, engineOff) {
+    document.body.classList.toggle('novoice', !voice);
+    document.querySelectorAll('.needsVoice').forEach(function (f) { f.disabled = !voice; });
+    $('sbSet').disabled = curEngine() !== 'simplevoice' || !!engineOff;
+    if (!voice) paintNoVoice(!!engineOff);
+  }
+  // The box above the gray settings: why they are gray and what to do about it.
+  function paintNoVoice(engineOff) {
+    document.querySelectorAll('.noVoice').forEach(function (box) {
+      var title = document.createElement('b'), text = document.createElement('div'), link = document.createElement('a');
+      title.textContent = engineOff ? 'SimpleVoice OBS: the engine is set to None.' : 'No voice program is connected.';
+      text.textContent = engineOff ? 'No voice and no soundbites are active. Choose another engine in its control panel (Settings), then these settings work again.'
+        : 'VoiceStudio does not answer the relay. Suggestion: SimpleVoice OBS, a small program with ready-made voices that are generated fast on the processor (about 0.26 GB download).';
+      link.target = '_blank'; link.rel = 'noreferrer';
+      link.href = engineOff ? relayUrlValue() + '/' : S.relayPage('simplevoice');
+      link.textContent = engineOff ? 'Open the control panel' : 'Get SimpleVoice OBS';
+      box.textContent = '';
+      box.append(title, text, link);
+    });
+  }
+  function checkVoice() {
+    if (!hasSecret) { voiceLocks(true); return; }
+    if (curEngine() === 'simplevoice') {
+      relayCall('/info').then(function (r) { return r.json(); }).then(function (j) { var off = j.engine === 'off'; voiceLocks(!off, off); }, function () { voiceLocks(true); });
+      return;
+    }
+    relayCall('/vs/health').then(function (r) { voiceLocks(r.ok); }, function () { voiceLocks(false); });
   }
 
   // Asks /info (open), then, with a secret saved, one call that needs the secret. Resolves to { state, ... }.
@@ -649,7 +684,7 @@
     var result = {
       mapping: m,
       command: m.command || 'test',
-      spoken: 'This is a test' + (m.command ? ' of the command !' + m.command : '') + '.'
+      spoken: Array.from('This is a test' + (m.command ? ' of the command !' + m.command : '') + '.').slice(0, cfg.maxChars).join('')
     };
     say('Sending...');
     // The extension refuses to speak with a missing or too old relay: this test is refused too.
@@ -695,7 +730,7 @@
     });
   }
 
-  // The part of the page each program keeps for itself: section 2 (default model and commands) and section 4 (read all chat).
+  // The part of the page each program keeps for itself: section 3 (default model and commands) and section 5 (read all chat).
   function fillProfile(cfg) {
     $('modelPicker').textContent = '';
     modelPicker = Picker({ value: cfg.model, placeholder: 'model name', source: function () { return knownModels; } });
@@ -720,9 +755,23 @@
     $('cooldown').value = cfg.cooldownSec;
     $('updateCheck').checked = cfg.updateCheck !== false;
     fillProfile(cfg);
+    window.ChatmakerUI.fill(cfg.chat);
+    fillDonationVoice(cfg.chat && cfg.chat.dv);
     applyEngine(false);
     refreshObsUrl();
     refreshPickers();
+  }
+
+  // ---- Chatmaker: the donation voice --------------------------------------------------------
+  var dvPicker = null;
+  function fillDonationVoice(dv) {
+    dv = dv || {};
+    $('dvOn').checked = !!dv.on;
+    $('dvVol').value = dv.vol || 1;
+    $('dvVolOut').textContent = $('dvVol').value + 'x';
+    $('dvVoice').textContent = '';
+    dvPicker = Picker({ value: dv.voice || '', fallbackName: dv.voiceName || '', placeholder: 'voice name / profile ID', blankLabel: '- choose a voice -', source: function () { return voices; } });
+    $('dvVoice').appendChild(dvPicker.el);
   }
 
   // ---- backup: export / import ------------------------------------------------------------
@@ -760,7 +809,7 @@
       // An import is a restore: it is saved right away (a settings page that is only filled in does nothing, because
       // the extension reads the saved settings). If something in the file is not valid, it stays on the page unsaved.
       return save().then(function (saved) {
-        if (saved) setStatus($('backupStatus'), 'Imported and saved: ' + n + ' command(s) (both programs). Click "Load voices" in section 2 to refresh the voice lists.' + notes, r.warnings.length ? 'muted' : 'good');
+        if (saved) setStatus($('backupStatus'), 'Imported and saved: ' + n + ' command(s) (both programs). Click "Load voices" in section 3 to refresh the voice lists.' + notes, r.warnings.length ? 'muted' : 'good');
         else setStatus($('backupStatus'), 'Loaded ' + n + ' command(s) from the file, but they are NOT saved yet: see the message at the bottom, fix it and click Save.' + notes, 'bad');
       });
     }, function () {
@@ -1007,7 +1056,7 @@
     if (!name) { setStatus(st, 'Type a name for the voice.', 'bad'); return; }
     withRelay(function () {
       return postJson('/v1/voices/save', { draft: id, name: name, transcript: $('vcText').value.trim() }).then(function () {
-        setStatus(st, 'Voice "' + name + '" saved. Click "Load voices" in section 2 to use it.', 'good');
+        setStatus(st, 'Voice "' + name + '" saved. Click "Load voices" in section 3 to use it.', 'good');
         $('vcReview').hidden = true;
         $('vcFile').value = '';
         $('vcName').value = '';
@@ -1289,6 +1338,53 @@
     if (r.sbPairSecret) $('pairSecret').value = r.sbPairSecret;
   });
 
+  // ---- known emotes (6. Behavior): listed by channel, forgotten on request ---------------------------------
+  (function () {
+    var store = ['rumbleEmotes', 'rumbleEmoteFrom'], groups = [], picked = {};
+    function paint(res) {
+      var names = res.rumbleEmotes || {}, from = res.rumbleEmoteFrom || {}, by = {};
+      Object.keys(names).forEach(function (k) { var c = from[k] || ''; (by[c] = by[c] || []).push(k); });
+      groups = Object.keys(by).sort(function (a, b) { return (a ? 0 : 1) - (b ? 0 : 1) || a.localeCompare(b); }).map(function (c) { return { channel: c, keys: by[c] }; });
+      var list = $('emList'); list.textContent = '';
+      groups.forEach(function (g) {
+        var lab = document.createElement('label'), box = document.createElement('input'), small = document.createElement('span');
+        lab.className = 'inline'; box.type = 'checkbox'; box.checked = !!picked[g.channel]; box.dataset.channel = g.channel;
+        box.addEventListener('change', function () { picked[g.channel] = box.checked; buttons(); });
+        small.className = 'muted';
+        small.textContent = 'Rumble, ' + g.keys.length + ' emote' + (g.keys.length === 1 ? '' : 's');
+        lab.appendChild(box); lab.appendChild(document.createTextNode(g.channel || 'Channel unknown (learned before this version, or from a button on the page)')); lab.appendChild(small);
+        list.appendChild(lab);
+      });
+      if (!groups.length) list.textContent = 'No emotes known.';
+      buttons();
+    }
+    function buttons() {
+      var none = !groups.length;
+      $('emForgetAll').disabled = $('emAll').disabled = $('emNone').disabled = none;
+      $('emForget').disabled = !groups.some(function (g) { return picked[g.channel]; });
+    }
+    function load() { return chrome.storage.local.get(store).then(paint); }
+    function tick(on) { groups.forEach(function (g) { picked[g.channel] = on; }); Array.prototype.forEach.call($('emList').querySelectorAll('input'), function (b) { b.checked = on; }); buttons(); }
+    // chosen(channel) says which groups go; what is learned meanwhile is read first, so nothing is written back over it
+    function forget(chosen) {
+      chrome.storage.local.get(store).then(function (res) {
+        var names = res.rumbleEmotes || {}, from = res.rumbleEmoteFrom || {}, gone = Object.keys(names).filter(function (k) { return chosen(from[k] || ''); });
+        gone.forEach(function (k) { delete names[k]; delete from[k]; });
+        picked = {};
+        return chrome.storage.local.set({ rumbleForgot: { at: Date.now(), keys: gone }, rumbleEmotes: names, rumbleEmoteFrom: from })
+          .then(load).then(function () { setStatus($('emStatus'), 'Forgot ' + gone.length + ' emote' + (gone.length === 1 ? '' : 's') + '.', 'good'); });
+      });
+    }
+    $('emAll').addEventListener('click', function () { tick(true); });
+    $('emNone').addEventListener('click', function () { tick(false); });
+    $('emForget').addEventListener('click', function () { var want = picked; forget(function (c) { return !!want[c]; }); });
+    $('emForgetAll').addEventListener('click', function () {
+      if (confirm('Do you really want to forget all emotes? They are learned again only when you load the streams again.')) forget(function () { return true; });
+    });
+    chrome.storage.onChanged.addListener(function (ch, area) { if (area === 'local' && (ch.rumbleEmotes || ch.rumbleEmoteFrom)) load(); });
+    load();
+  })();
+
   // ---- left menu and tabs: one page per section, the address (#commands, #commands/loader) says where we are ----
   (function () {
     var pages = Array.prototype.slice.call(document.querySelectorAll('section.page'));
@@ -1297,7 +1393,7 @@
       var page = document.getElementById(pageId) || pages[0];
       pages.forEach(function (p) { p.hidden = p !== page; });
       links.forEach(function (a) { a.classList.toggle('cur', a.dataset.page === page.id); });
-      var tabs = Array.prototype.slice.call(page.querySelectorAll(':scope > .tabs a'));
+      var tabs = Array.prototype.slice.call(page.querySelectorAll(':scope > .tabs a, :scope .cmLeft > .tabs a'));
       var panes = Array.prototype.slice.call(page.querySelectorAll('[data-pane]'));
       var want = tabs.filter(function (a) { return a.dataset.tab === tab && a.offsetParent !== null; })[0]
         || tabs.filter(function (a) { return a.classList.contains('on') && a.offsetParent !== null; })[0]
@@ -1307,6 +1403,11 @@
       panes.forEach(function (p) { p.hidden = !!want && p.dataset.pane !== key; });
       // the Save bar belongs to the settings pages, not to the pairing page
       $('savebar').hidden = page.id === 'pairing';
+      // the Chatmaker uses the whole window, with the Save bar under its settings
+      var maker = page.id === 'chatmaker';
+      document.body.classList.toggle('maker', maker);
+      var bar = $('savebar'), home = $('lockBox');
+      if (maker) page.querySelector('.cmRight').appendChild(bar); else if (bar.parentNode !== home) home.appendChild(bar);
       window.scrollTo(0, 0);
     }
     function fromHash() {
@@ -1346,7 +1447,9 @@
   }
 
   $('version').textContent = chrome.runtime.getManifest().version;
-  $('relayUrl').addEventListener('input', refreshObsUrl);
+  window.ChatmakerUI.init({ relayUrl: relayUrlValue, status: function (t, kind) { setStatus($('urlStatus'), t, kind); }, save: function () { return save(); }, saveStatus: function (t, kind) { setStatus($('saveStatus'), t, kind); } });
+  $('dvVol').addEventListener('input', function () { $('dvVolOut').textContent = $('dvVol').value + 'x'; });
+  $('relayUrl').addEventListener('input', function () { refreshObsUrl(); window.ChatmakerUI.repaintAddress(); });
   $('relayUrl').addEventListener('change', function () { checkPairing(); });
   URL_WHICH.forEach(function (w) {
     var line = document.querySelector('.urlLine[data-which="' + w + '"]');

@@ -6,6 +6,8 @@
 (function (root) {
   'use strict';
 
+  // The chat overlay settings (lib/chatmaker.js) are loaded before this file on the pages that need them.
+  var C = root.VSChat || (typeof require === 'function' ? require('./chatmaker.js') : null);
   var ENGINES = ['voicestudio', 'simplevoice'];
   var ENGINE_NAMES = { voicestudio: 'VoiceStudio', simplevoice: 'SimpleVoice OBS' };
   // SimpleVoice OBS has one model and always answers with WAV; it runs on the relay's own address.
@@ -37,7 +39,9 @@
     allCooldownSec: 10,      // one line per chatter in this time
     maxQueue: 5,             // how many chat lines may wait in OBS; the oldest waiting one is dropped
     ignoredNames: 'Nightbot\nStreamElements\nStreamlabs\nMoobot\nFossabot\nWizebot',
-    blockedWords: ''
+    blockedWords: '',
+    // ---- the chat overlay (Settings > Chatmaker): the same for both programs ----
+    chat: C ? C.sanitizeChat({}) : { on: false, id: '', folder: '', preset: 'classic', s: {} }
   };
 
   // VoiceStudio's voice list also holds 13 fixed names (alloy, ash, nova ...) that are not voices: each one only
@@ -49,7 +53,7 @@
     });
   }
 
-  // What each program keeps for itself (sections 2 and 4 of the settings): the speech defaults,
+  // What each program keeps for itself (sections 3 and 5 of the settings): the speech defaults,
   // the commands and the read-all-chat setup. Everything else (addresses, OBS ID, behaviour) is shared.
   var PROFILE_KEYS = ['model', 'mappings',
     'readAll', 'allVoiceMode', 'allVoice', 'allVoiceName', 'allVoices', 'allSayName', 'allNameVoice', 'allNameVoiceName',
@@ -167,7 +171,7 @@
   function speechBody(cfg, mapping, text) {
     return {
       model: isSimpleVoice(cfg) ? SIMPLEVOICE_MODEL : (String(mapping.model || '').trim() || cfg.model || DEFAULTS.model),
-      input: text,
+      input: String(text == null ? '' : text).replace(SPOKEN_LINK_RE, 'link'),
       voice: mapping.voice
     };
   }
@@ -339,6 +343,7 @@
     out.maxChars = clampInt(raw.maxChars, 10, 2000, DEFAULTS.maxChars);
     out.cooldownSec = clampInt(raw.cooldownSec, 0, 3600, DEFAULTS.cooldownSec);
     out.updateCheck = typeof raw.updateCheck === 'boolean' ? raw.updateCheck : DEFAULTS.updateCheck;
+    out.chat = C ? C.sanitizeChat(raw.chat) : DEFAULTS.chat; // files made before the chat overlay existed have none: the defaults
     // The program in use comes from the flat fields (what files and settings made before two setups existed have).
     Object.assign(out, sanitizeProfile(raw, warnings, ''));
     // The other program: its own saved setup, or empty.
@@ -383,8 +388,10 @@
   // The relay must be new enough: protocol 4 (signed calls, /info names the program) and at least this version.
   var RELAY_MIN_PROTOCOL = 4;
   var RELAY_ALERTS_PROTOCOL = 5; // the signed role check and the OBS address calls
+  var RELAY_CHAT_PROTOCOL = 6;   // chat lines and the chat pages (Chatmaker)
   var RELAY_MIN_VERSIONS = { voicestudio: '0.1.5', simplevoice: '1.1.0' };
   var URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|tv|co|me|ly|xyz|de|ch|uk|us|ru|fm|app|dev|gl|link|cc)\b(?:\/\S*)?/i;
+  var SPOKEN_LINK_RE = /(?:https?:\/\/|www\.)\S+/gi; // the voice says "link" instead of the address
   var EMOJI_RE = /[\p{Extended_Pictographic}\uFE0F\u200D\u20E3\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u{E0020}-\u{E007F}]/gu;
 
   // A list typed into a text box: one entry per line (commas and semicolons work too).
@@ -395,7 +402,10 @@
   function isIgnoredName(cfg, user) {
     var u = String(user || '').trim().replace(/^@/, '').toLowerCase();
     if (!u) return false;
-    return splitList(cfg.ignoredNames).some(function (n) { return n.replace(/^@/, '').toLowerCase() === u; });
+    if (splitList(cfg.ignoredNames).some(function (n) { return n.replace(/^@/, '').toLowerCase() === u; })) return true;
+    // the names hidden in the Chatmaker filters are ignored completely too: no chat line, no beep, no command, no soundbite, no speech
+    var hide = cfg.chat && cfg.chat.s && typeof cfg.chat.s.ignore === 'string' ? cfg.chat.s.ignore : '';
+    return hide.split(/[,\s;]+/).some(function (n) { return n && n.replace(/^@/, '').toLowerCase() === u; });
   }
 
   function hasBlockedWord(cfg, text) {
@@ -1103,6 +1113,7 @@
     SIMPLEVOICE_RELEASES_PAGE: SIMPLEVOICE_RELEASES_PAGE,
     RELAY_MIN_PROTOCOL: RELAY_MIN_PROTOCOL,
     RELAY_ALERTS_PROTOCOL: RELAY_ALERTS_PROTOCOL,
+    RELAY_CHAT_PROTOCOL: RELAY_CHAT_PROTOCOL,
     RELAY_MIN_VERSIONS: RELAY_MIN_VERSIONS,
     signedHeader: signedHeader,
     relayFetch: relayFetch,

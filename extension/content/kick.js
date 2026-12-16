@@ -11,6 +11,8 @@
     messageSelector: '[data-chat-entry], #chatroom-messages [data-index], #chatroom [data-index]',
     watchInside: true,
     settleMs: 250,
+    // for the chat overlay (Settings > Chatmaker); the avatar is looked for by its name (see findAvatar in content/common.js)
+    rich: { name: USER, body: CONTENT, badge: '[class*="badge"] img, img[class*="badge"]' },
     extract: function (el) {
       if (el.querySelector('[class^="deleted-message"], .line-through')) return null;
       var userEl = el.querySelector(USER);

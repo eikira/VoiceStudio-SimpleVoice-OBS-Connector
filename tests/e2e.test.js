@@ -79,7 +79,7 @@ for (const [label, envName, secretRel] of [['VoiceStudio relay', 'RELAY_BIN_VS',
       assert.strictEqual(bad.status, 401);
       // /info needs nothing and names protocol 5
       const info = await (await fetch(R.base + '/info')).json();
-      assert.strictEqual(info.protocol, S.RELAY_ALERTS_PROTOCOL);
+      assert.strictEqual(info.protocol, S.RELAY_CHAT_PROTOCOL);
       assert.ok(info.protocol >= S.RELAY_MIN_PROTOCOL);
       l.close();
     } finally { R.stop(); }
@@ -139,7 +139,8 @@ test('SimpleVoice OBS relay: the first extension keeps its OBS address, New ID c
   } finally { R.stop(); }
 });
 
-test('SimpleVoice OBS relay: a signed upload with a body hash, then the clip is listed', { skip: process.env.RELAY_BIN_SV ? false : 'RELAY_BIN_SV is not set' }, async () => {
+const noFfmpeg = require('node:child_process').spawnSync('ffmpeg', ['-version']).status !== 0;
+test('SimpleVoice OBS relay: a signed upload with a body hash, then the clip is listed', { skip: !process.env.RELAY_BIN_SV ? 'RELAY_BIN_SV is not set' : noFfmpeg ? 'ffmpeg is not installed' : false }, async () => {
   const R = await start(process.env.RELAY_BIN_SV, path.join('SimpleVoiceOBS', 'pairing-secret.txt'));
   try {
     const fd = new FormData();

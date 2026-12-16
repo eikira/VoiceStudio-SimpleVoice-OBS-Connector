@@ -2,8 +2,27 @@
 VSCapture.start({
   platform: 'twitch',
   containerSelector: '.chat-scrollable-area__message-container, .chat-list--default, .chat-list--other, .chat-room__content',
-  messageSelector: '.chat-line__message, .seventv-message',
+  messageSelector: '.chat-line__message, .seventv-message, .user-notice-line, [data-test-selector="user-notice-line"]',
+  deleted: function (el) {
+    return el.classList.contains('chat-line__message--deleted-notice') || !!el.querySelector('[data-a-target="chat-deleted-message-placeholder"], .chat-line__message--deleted-notice');
+  },
+  // for the chat overlay (Settings > Chatmaker): where the name, the message and the badge pictures are
+  rich: {
+    name: '.chat-author__display-name, .seventv-chat-user-username, .chatter-name',
+    body: "[data-a-target='chat-line-message-body'], [data-test-selector='chat-line-message-body'], .seventv-chat-message-body",
+    badge: 'img.chat-badge, .seventv-chat-badge img'
+  },
   extract: function (el) {
+    var notice = '.user-notice-line, [data-test-selector="user-notice-line"]';
+    // a subscription, gift or raid notice; a message written inside it belongs to the notice
+    if (el.matches && el.matches(notice)) {
+      var all = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      var who = el.querySelector('.chat-author__display-name, .chatter-name');
+      var kind = /\braid/i.test(all) ? 'raid' : /\bgift/i.test(all) ? 'gifted' : 'sub';
+      var n = /gift(?:ing|ed)\s+(\d+)/i.exec(all);
+      return { id: '', user: who ? who.textContent.trim() : all.split(' ')[0], text: all.slice(0, 200), don: { kind: kind, count: kind === 'gifted' ? (n ? +n[1] : 1) : 0 } };
+    }
+    if (el.parentElement && el.parentElement.closest && el.parentElement.closest(notice)) return null;
     if (el.classList.contains('chat-line__message--deleted-notice') ||
         el.querySelector('[data-a-target="chat-deleted-message-placeholder"]')) return null;
     var text;
@@ -19,7 +38,11 @@ VSCapture.start({
       text = Array.prototype.map.call(parts, function (p) { return p.textContent; }).join('');
     }
     var nameEl = el.querySelector('.chat-author__display-name, .seventv-chat-user-username, .chatter-name');
-    return { id: '', user: nameEl ? nameEl.textContent.trim() : '', text: text };
+    var out = { id: '', user: nameEl ? nameEl.textContent.trim() : '', text: text };
+    var bits = 0;
+    Array.prototype.forEach.call(el.querySelectorAll('.chat-line__message--cheer-amount'), function (c) { bits += parseInt(c.textContent, 10) || 0; });
+    if (bits) out.don = { kind: 'bits', text: bits + ' bits' };
+    return out;
   },
   // What a row looks like (structure loader and logger, see content/common.js). Twitch badges are only written down:
   // the reader does not use them; the relay checks the owner and the subscribers.

@@ -101,6 +101,20 @@ details.info > .lines > div { margin: 2px 0; }
 
 #vcBox.nogo { opacity: .55; }
 
+/* known emotes (6. Behavior) */
+button.big { font-size: 15px; font-weight: 700; padding: 10px 18px; }
+button.danger { border-color: var(--bad); color: var(--bad); }
+#emList label .muted { margin-left: auto; font-size: 12.5px; }
+
+/* settings that need a voice, while no voice program is connected */
+.noVoice { display: none; border: 2px solid var(--warn); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 0 0 10px; }
+.noVoice b { display: block; color: var(--warn); margin: 0 0 3px; }
+.noVoice a { display: inline-block; margin: 5px 0 0; font-weight: 700; }
+.note.blackBox { background: #000; color: #fff; border: 1px solid #555; border-radius: 6px; padding: 8px 10px; font-size: 12px; margin: 8px 0 0; }
+body.novoice .noVoice { display: block; }
+fieldset.needsVoice:disabled, #sbSet:disabled { opacity: .45; }
+fieldset.needsVoice:disabled :disabled, #sbSet:disabled :disabled { opacity: 1; }
+
 /* settings page: left menu, one page per section, tabs inside a page */
 .layout { display: flex; align-items: flex-start; min-height: 100vh; }
 .layout > main { flex: 1; min-width: 0; margin: 0; max-width: 900px; padding: 28px 28px 80px; }
@@ -135,3 +149,97 @@ nav.side #theme { font-size: 12.5px; align-self: flex-start; margin: 12px 8px 0;
 
 /* the list of a dropdown has its own background in the browser: without these it shows light text on a light list in dark mode */
 select option, select optgroup { background: var(--card); color: var(--text); }
+
+/* ---- Chatmaker (settings page 2) ---- */
+.cmTop .row-line { margin-bottom: 2px; }
+.cmSticky { position: sticky; top: 0; z-index: 6; background: var(--bg); padding: 6px 0 8px; margin-bottom: 8px; }
+.cmLeft .tabs { margin-bottom: 8px; }
+.cmLeft .tabs a { padding: 6px 10px; }
+.cmPrevBar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.cmPrevBar select { width: auto; padding: 4px 8px; }
+.cmStage { border: 1px solid var(--line); border-radius: 10px; padding: 6px; height: 244px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.cmStage.bg-dark { background: #101318; }
+.cmStage.bg-light { background: #e9ecf1; }
+.cmStage.bg-green { background: #00b140; }
+.cmStage.bg-check { background: repeating-conic-gradient(#3a3f47 0 25%, #2b2f36 0 50%) 0 0 / 20px 20px; }
+.cmWrap { position: relative; overflow: hidden; flex: none; }
+.cmWrap iframe { color-scheme: light; position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: transparent; }
+.cmGrid { display: grid; gap: 8px 14px; margin: 6px 0 4px; }
+.cmRow { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 10px; align-items: center; }
+.cmRow[hidden], .cmGroup[hidden] { display: none; }
+.cmCtl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cmCtl input[type=range] { flex: 1; min-width: 0; }
+.cmCtl input[type=color] { width: 44px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: transparent; }
+.cmOut { min-width: 56px; text-align: right; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.cmAuto { color: var(--muted); font-size: 12.5px; }
+.cmGroup { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+.cmGroup > summary { cursor: pointer; font-weight: 700; padding: 2px 0; }
+.cmRows { display: grid; gap: 6px; }
+.cmLine { display: flex; align-items: center; gap: 8px; border: 1px dashed var(--line); border-radius: 8px; padding: 6px 8px; min-height: 40px; }
+.cmLine.over, .cmNew.over { border-color: var(--accent); background: rgba(92, 179, 255, .08); }
+.cmNo { color: var(--muted); font-size: 12px; width: 14px; text-align: center; flex: none; }
+.cmSecs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; flex: 1; min-width: 0; }
+.cmSec { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 4px; min-width: 0; min-height: 34px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+.cmSec.over { border-color: var(--accent); background: rgba(92, 179, 255, .08); }
+.cmSec .cmChip { flex-wrap: wrap; justify-content: center; gap: 0 1px; max-width: 100%; padding: 3px 4px; border-radius: 10px; }
+.cmSec .cmChip .cmV { flex: 0 0 100%; justify-content: center; }
+.cmSecName { flex: 0 0 100%; font-size: 11px; font-weight: 700; color: var(--muted); }
+.cmSec[data-sec="c"] { justify-content: center; text-align: center; }
+.cmSec[data-sec="r"] { justify-content: flex-end; text-align: right; }
+.cmChip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); background: var(--pop); border-radius: 999px; padding: 3px 8px; cursor: grab; font: inherit; font-size: 13px; color: inherit; }
+.cmChip.drag { opacity: .4; }
+.cmChip.over { border-color: var(--accent); }
+.cmChip.pool { cursor: pointer; border-style: dashed; color: var(--muted); }
+.cmMini { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 3px; font: inherit; font-size: 14px; line-height: 1; border-radius: 4px; }
+.cmMini:hover { color: var(--text); background: var(--line); }
+.cmMini.on { color: var(--accent); font-weight: 700; }
+.cmNew { border: 1px dashed var(--line); border-radius: 8px; padding: 6px; text-align: center; color: var(--muted); font-size: 12.5px; }
+.cmPool { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.cmHint { color: var(--muted); font-size: 12.5px; }
+.cmRowsHost { margin-bottom: 8px; }
+.cmGrp { display: block; margin: 14px 0 6px; font-weight: 700; }
+.cmCards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.cmCard { display: flex; flex-direction: column; gap: 4px; text-align: left; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; font: inherit; padding: 6px; cursor: pointer; }
+.cmCard:hover { border-color: var(--muted); }
+.cmCard.cur { border-color: var(--accent); }
+.cmCard small { color: var(--muted); font-size: 12px; }
+.cmShot { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: #0e1116 repeating-conic-gradient(#171b22 0 25%, #0e1116 0 50%) 0 0 / 16px 16px; flex: none; }
+.cmShot iframe { color-scheme: light; position: absolute; left: 0; top: 0; width: 960px; height: 540px; border: 0; transform-origin: 0 0; transform: scale(.25); pointer-events: none; }
+@media (max-width: 640px) { .cmRow { grid-template-columns: 1fr; gap: 4px; } }
+.urlSub { color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin: 10px 0 0; }
+.cmSwitches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.cmSwitches .inline { margin: 4px 0; }
+.cmPl { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--muted); }
+.cmPl .inline { margin: 4px 0; font-weight: 500; }
+
+/* Chatmaker: own presets, donation voice, "Save preset as…" */
+.cmCard { position: relative; }
+.cmMineBar { display: flex; gap: 6px; }
+.cmVoice { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0 12px; display: flex; flex-direction: column; gap: 8px; }
+.cmSaveAs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cmSaveAs[hidden] { display: none; }
+.cmSaveAs input[type="text"] { width: 14em; }
+.cmSaveAs label { margin: 0; }
+#savebar { flex-wrap: wrap; }
+.cmV { display: inline-flex; gap: 2px; margin-left: 4px; }
+.cmPlace { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cmPlace select { width: auto; }
+
+/* Chatmaker in a wide window: the page does not scroll; the settings column scrolls by itself */
+@media (min-width: 1000px) {
+  body.maker .layout > main { max-width: none; padding: 16px 20px 0; }
+  body.maker .layout > main > p.note { display: none; }
+  body.maker .cmLayout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(370px, 30vw, 480px); gap: 16px; height: calc(100vh - 100px); min-height: 420px; }
+  body.maker .cmLeft { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+  body.maker .cmLeft > * { flex: none; }
+  body.maker .cmLeft .tabs { margin-bottom: 8px; }
+  body.maker .cmTop { padding: 8px 12px; margin-bottom: 8px; }
+  body.maker .cmTop .inline { margin: 3px 0; }
+  body.maker .cmSticky { position: static; flex: 1 0 300px; display: flex; flex-direction: column; margin: 0; padding: 0; }
+  body.maker .cmStage { flex: 1; height: auto; min-height: 0; position: relative; }
+  body.maker .cmWrap { position: absolute; }
+  body.maker .cmRight { overflow: auto; min-height: 0; }
+  body.maker .cmRight .pane { padding: 12px; }
+  body.maker .cmRow { grid-template-columns: minmax(110px, 40%) 1fr; }
+  body.maker .cmCards { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+}

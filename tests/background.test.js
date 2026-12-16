@@ -28,6 +28,7 @@ function make(cfgPatch, opts) {
   let relaySecret = 'secretsecretsecretsecret12';
   let n2 = 0;
   let roleCalls = 0;
+  const styleCalls = [];
   const rolePlatforms = [];
   const urlState = { global: 'abc00000000', ids: { rumble: 'r1aaaaaaaa', youtube: 'y1aaaaaaaa', twitch: 't1aaaaaaaa', kick: 'k1aaaaaaaa' }, taken: false };
   const chrome = {
@@ -53,7 +54,9 @@ function make(cfgPatch, opts) {
     const isSv = (store.local.config.engine || 'voicestudio') === 'simplevoice';
     if (url.endsWith('/info')) return ok(Object.assign({ name: isSv ? 'SimpleVoice OBS Relay' : 'VoiceStudio OBS Connector Relay', kind: isSv ? 'simplevoice' : 'voicestudio', version: isSv ? '1.1.0' : '0.1.5', protocol: 5 }, opts.info || {}));
     if (url.startsWith('http://127.0.0.1:8787') && !url.endsWith('/info') && !signedWith(auth, o, url, relaySecret)) return { ok: false, status: 401, json: async () => ({ ok: false }) };
+    if (url.endsWith('/v1/chat/style')) { styleCalls.push(JSON.parse(o.body)); return ok({ ok: true }); }
     if (url.includes('/status')) return ok({ ok: true, listeners: 1 });
+    if (url.endsWith('/vs/health')) return opts.voiceDown ? { ok: false, status: 502, json: async () => ({}) } : ok({ status: 'healthy' });
     if (url.endsWith('/v1/soundbites')) { if (opts.clipsDown) throw new Error('down'); return ok({ soundbites: opts.clips || [] }); }
     if (url.endsWith('/v1/roles/check')) {
       roleCalls++;
@@ -75,13 +78,14 @@ function make(cfgPatch, opts) {
     return { ok: false, status: 404, json: async () => ({}) };
   }
   const ctx = vm.createContext({ chrome, fetch, self: {}, crypto: require('crypto').webcrypto, TextEncoder, Uint8Array, ArrayBuffer, Response, FormData, Blob, console, setTimeout, clearTimeout, AbortController, Promise, Date, Map, Array, Object, JSON, String, Number, Math, URL });
+  vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'chatmaker.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'shared.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'background.js'), 'utf8'), ctx);
   let n = 0;
   const chat = (platform, user, text, badges) => new Promise((r) => listener({ type: 'chat', platform, user, text, badges, id: String(++n) }, { id: 'x' }, r));
   const lastError = () => (store.session.stats && store.session.stats.lastError) || '';
   const status = async (platform) => { listener({ type: 'chatstatus', platform, listening: true, seen: 0, last: '' }, { id: 'x', tab: { id: 1 }, frameId: 0 }, () => {}); };
-  return { listener: (m, s, r) => listener(m, s, r), chat, status, posts, calls, setRelaySecret: (v) => { relaySecret = v; }, lastError, installed: () => installedFn(), roleCalls: () => roleCalls, rolePlatforms, urlState, store };
+  return { listener: (m, s, r) => listener(m, s, r), chat, status, posts, calls, setRelaySecret: (v) => { relaySecret = v; }, lastError, installed: () => installedFn(), roleCalls: () => roleCalls, rolePlatforms, urlState, store, styleCalls };
 }
 
 test('subscribers-only voice: subscriber and admin are read, others are refused with a reason', async () => {
@@ -493,4 +497,78 @@ test('structure logger: writes only while switched on, and two pages at once bot
   assert.strictEqual(log.length, 2);
   assert.strictEqual(log.find((x) => x.platform === 'rumble').count, 4, 'no write lost the other');
   assert.strictEqual(log.find((x) => x.platform === 'kick').odd, true);
+});
+
+test('chat overlay: every line goes to the chat rooms of its platform (and the global one if switched on); commands and speech are not touched', async () => {
+  const CHAT = 'chatabcdefghijklmnopq1';
+  const h = make({ chat: { on: true, id: CHAT, global: true } }, { info: { protocol: 6 } });
+  const send = (platform, user, text, rich) => new Promise((r) => h.listener({ type: 'chat', platform, user, text, badges: [], id: user + text, rich }, { id: 'x' }, r));
+  await send('twitch', 'Anna', 'just chatting :Kappa:', { c: '#ff69b4', a: 'https://cdn.example/a.png', b: [{ l: 'Moderator', u: '' }], p: ['just chatting ', { u: 'https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0', a: 'Kappa' }] });
+  await new Promise((r) => setTimeout(r, 40));
+  const sends = h.calls.filter((c) => c.url.includes('/send'));
+  assert.strictEqual(sends.length, 1, 'a normal line (no command) is forwarded');
+  assert.ok(sends[0].url.endsWith('/send?id=' + CHAT), 'sent to the all-platforms room');
+  const post = h.posts[0];
+  assert.strictEqual(post.kind, 'chatline'); assert.strictEqual(post.voice, undefined, 'no voice: it is never spoken');
+  assert.deepStrictEqual(post.to, [CHAT + '-twitch', 'abc'], 'the platform room and the global overlay');
+  const line = require('../extension/lib/chatmaker.js').unpackLine(post);
+  assert.strictEqual(line.user, 'Anna'); assert.strictEqual(line.color, '#ff69b4'); assert.strictEqual(line.badges[0].type, 'moderator');
+  assert.ok(line.parts.some((p) => p.t === 'e' && /emoticons\/v2\/25\//.test(p.u)), 'the emote picture comes back as a picture');
+  assert.strictEqual(h.styleCalls.length, 1, 'the look is sent to the relay once, before the first line');
+  assert.deepStrictEqual(h.styleCalls[0].ids, [CHAT, CHAT + '-twitch', CHAT + '-youtube', CHAT + '-rumble', CHAT + '-kick', 'abc']);
+  // a command is spoken as before AND shown
+  await send('twitch', 'Bob', '!all hello', { p: ['!all hello'] });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.strictEqual(h.posts.filter((p) => p.command === 'all').length, 1, 'the command is still read aloud');
+  assert.strictEqual(h.posts.filter((p) => p.kind === 'chatline').length, 2, 'and the line is shown');
+  assert.strictEqual(h.styleCalls.length, 1, 'an unchanged look is not sent again');
+  // off: nothing goes out
+  const off = make({ chat: { on: false, id: CHAT } }, { info: { protocol: 6 } });
+  await new Promise((r) => off.listener({ type: 'chat', platform: 'twitch', user: 'Z', text: 'hi', badges: [], id: '1', rich: { p: ['hi'] } }, { id: 'x' }, r));
+  await new Promise((r) => setTimeout(r, 40));
+  assert.strictEqual(off.posts.length, 0);
+});
+
+test('chat overlay: a platform that is switched off sends nothing; the global switch off clears the global address; an old relay says why', async () => {
+  const CHAT = 'chatabcdefghijklmnopq1';
+  const h = make({ chat: { on: true, id: CHAT, global: false, plats: { kick: false } } }, { info: { protocol: 6 } });
+  const send = (platform) => new Promise((r) => h.listener({ type: 'chat', platform, user: 'U', text: 'hi', badges: [], id: platform + Math.random(), rich: { p: ['hi'] } }, { id: 'x' }, r));
+  await send('kick'); await send('rumble');
+  await new Promise((r) => setTimeout(r, 40));
+  const lines = h.posts.filter((p) => p.kind === 'chatline');
+  assert.strictEqual(lines.length, 1, 'Kick is off');
+  assert.deepStrictEqual(lines[0].to, [CHAT + '-rumble'], 'not the global address');
+  assert.deepStrictEqual(h.styleCalls[1], { ids: ['abc'], style: null }, 'the global address gets no chat');
+  const old = make({ chat: { on: true, id: CHAT } }, { info: { protocol: 5 } });
+  await new Promise((r) => old.listener({ type: 'chat', platform: 'twitch', user: 'U', text: 'hi', badges: [], id: '9', rich: { p: ['hi'] } }, { id: 'x' }, r));
+  await new Promise((r) => setTimeout(r, 40));
+  assert.strictEqual(old.posts.length, 0, 'a relay without chat support gets no chat line');
+});
+
+test('donation voice: a donation is read on the global address only, with its own voice and volume', async () => {
+  const CHAT = 'chatabcdefghijklmnopq1';
+  const h = make({ chat: { on: false, id: CHAT, dv: { on: true, voice: 'money', vol: 1.5 } } }, { info: { protocol: 6 } });
+  const send = (don, text) => new Promise((r) => h.listener({ type: 'chat', platform: 'rumble', user: 'Rich', text, badges: [], id: text, don }, { id: 'x' }, r));
+  await send({ kind: 'rant', text: '$5' }, '!all hello');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.strictEqual(h.posts.length, 1, 'read once, not also as a command');
+  assert.strictEqual(h.posts[0].voice, 'money'); assert.strictEqual(h.posts[0].gain, 1.5); assert.strictEqual(h.posts[0].text, 'Rich donated five dollars: hello'); assert.strictEqual(h.posts[0].to, undefined);
+  assert.ok(h.calls.filter((c) => c.url.includes('/send'))[0].url.endsWith('?id=abc'));
+  await send({ kind: 'gifted', count: 5 }, '');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.strictEqual(h.posts[1].text, 'Rich gifted five subscriptions');
+});
+
+test('removed messages: an order to remove them goes to every chat room, unless switched off', async () => {
+  const CHAT = 'chatabcdefghijklmnopq1';
+  const h = make({ chat: { on: true, id: CHAT } }, { info: { protocol: 6 } });
+  h.listener({ type: 'chatdel', platform: 'rumble', ids: ['ab-1'] }, { id: 'x', tab: { id: 1 } }, () => {});
+  await new Promise((r) => setTimeout(r, 60));
+  assert.strictEqual(h.posts.length, 1);
+  assert.strictEqual(h.posts[0].text, '{"v":1,"x":["ab-1"]}');
+  assert.ok(h.posts[0].to.includes(CHAT + '-rumble'));
+  const off = make({ chat: { on: true, id: CHAT, removeDeleted: false } }, { info: { protocol: 6 } });
+  off.listener({ type: 'chatdel', platform: 'rumble', ids: ['ab-1'] }, { id: 'x', tab: { id: 1 } }, () => {});
+  await new Promise((r) => setTimeout(r, 60));
+  assert.strictEqual(off.posts.length, 0);
 });

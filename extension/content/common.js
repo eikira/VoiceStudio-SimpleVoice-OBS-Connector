@@ -42,18 +42,112 @@
       function stop() {
         dead = true;
         if (observer) observer.disconnect();
+        if (goneObserver) goneObserver.disconnect();
         timers.forEach(clearInterval);
       }
       // "Read all chat" switch, mirrored from the settings. When off, only "!" lines leave the page.
+      // chatOn: the chat overlay (Settings > Chatmaker) is switched on, so every line leaves the page with how it looks.
       var forwardAll = false;
+      var chatOn = false;
+      var donVoice = false;   // donations are read aloud: their rows leave the page even when nothing else does
+      var delOn = false;      // removed messages are reported, so the chat overlay can remove them too
+      var rowLine = new WeakMap(), reportedGone = new WeakSet(), lineNo = 0, goneObserver = null;
+      function setFlags(c) {
+        donVoice = !!(c && c.enabled !== false && c.chat && c.chat.dv && c.chat.dv.on);
+        delOn = !!(c && c.enabled !== false && c.chat && c.chat.on && c.chat.removeDeleted !== false);
+        forwardAll = !!(c && c.readAll && c.enabled !== false);
+        chatOn = !!(c && c.enabled !== false && c.chat && c.chat.on && c.chat.id);
+      }
       try {
-        chrome.storage.local.get('config', function (r) {
-          var c = r && r.config; forwardAll = !!(c && c.readAll && c.enabled !== false);
-        });
+        chrome.storage.local.get('config', function (r) { setFlags(r && r.config); });
         chrome.storage.onChanged.addListener(function (ch, area) {
-          if (area === 'local' && ch.config) { var c = ch.config.newValue; forwardAll = !!(c && c.readAll && c.enabled !== false); }
+          if (area === 'local' && ch.config) setFlags(ch.config.newValue);
         });
       } catch (e) { /* extension reloaded */ }
+
+      // ---- how a row looks (for the chat overlay): name colour, avatar, badge pictures, the message with its emote pictures ----
+      // opts.rich = { name, body, badge, avatar } are selectors of the platform script. Only pictures with an https address are used.
+      function pick(root, sel) { if (!sel) return null; try { return root.querySelector(sel); } catch (e) { return null; } }
+      function absUrl(src) {
+        try { var u = new URL(String(src || ''), location.href); return u.protocol === 'https:' ? u.href : ''; } catch (e) { return ''; }
+      }
+      function hexOf(c) {
+        var m = /rgba?\((\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(c || '');
+        if (!m) return '';
+        return '#' + [m[1], m[2], m[3]].map(function (v) { var h = Number(v).toString(16); return h.length < 2 ? '0' + h : h; }).join('');
+      }
+      function partsOf(node, acc) {
+        for (var i = 0; i < node.childNodes.length && acc.length < 80; i++) {
+          var n = node.childNodes[i];
+          if (n.nodeType === 3) {
+            var t = n.textContent.replace(/[\u200b-\u200d\ufeff]/g, '');
+            if (!t) continue;
+            if (typeof acc[acc.length - 1] === 'string') acc[acc.length - 1] += t; else acc.push(t);
+          } else if (n.nodeType === 1) {
+            var tag = n.tagName;
+            if (tag === 'IMG') {
+              var u = absUrl(n.currentSrc || n.getAttribute('src'));
+              var alt = n.getAttribute('alt') || n.getAttribute('title') || n.getAttribute('aria-label') || '';
+              if (u) acc.push({ u: u, a: alt }); else if (alt) acc.push(alt);
+            } else if (tag !== 'SVG' && tag !== 'svg' && tag !== 'SCRIPT' && tag !== 'STYLE') partsOf(n, acc);
+          }
+        }
+        return acc;
+      }
+      function ctxOf(img, row) {
+        var s = [img.className, img.id, img.getAttribute('alt'), img.getAttribute('title'), img.getAttribute('src')], p = img.parentElement, k = 0;
+        while (p && p !== row && k < 3) { s.push(p.className, p.id); p = p.parentElement; k++; }
+        return s.join(' ');
+      }
+      function findAvatar(row, bodyEl) {
+        var R = opts.rich || {}, cand = null, a = pick(row, R.avatar);
+        if (a) cand = a.tagName === 'IMG' ? a : a.querySelector('img');
+        if (!cand) {
+          var imgs = row.querySelectorAll('img');
+          for (var i = 0; i < imgs.length; i++) {
+            var im = imgs[i];
+            if (bodyEl && bodyEl.contains(im)) continue;
+            var ctx = ctxOf(im, row);
+            if (/badge|emote|emoticon|emoji|reaction|sticker|flair/i.test(ctx)) continue;
+            if (/avatar|profile|userpic|user-image|author-photo|photo|ggpht|googleusercontent|pfp|channel.?image/i.test(ctx)) { cand = im; break; }
+          }
+        }
+        var src = cand ? absUrl(cand.currentSrc || cand.getAttribute('src')) : '';
+        return src.replace(/=s\d+-/, '=s96-');
+      }
+      function richOf(row) {
+        var R = opts.rich || {}, out = { c: '', a: '', p: [], b: [] };
+        var nameEl = pick(row, R.name), bodyEl = pick(row, R.body);
+        try {
+          if (nameEl) {
+            var nc = getComputedStyle(nameEl).color, bc = bodyEl ? getComputedStyle(bodyEl).color : '';
+            if (nc && nc !== bc) out.c = hexOf(nc);
+          }
+        } catch (e) { /* no colour */ }
+        if (bodyEl) out.p = partsOf(bodyEl, []);
+        if (R.badge) {
+          var list;
+          try { list = row.querySelectorAll(R.badge); } catch (e) { list = []; }
+          for (var i = 0; i < list.length && out.b.length < 6; i++) {
+            var b = list[i], img = b.tagName === 'IMG' ? b : b.querySelector('img');
+            var label = b.getAttribute('aria-label') || b.getAttribute('alt') || b.getAttribute('title') || (img ? (img.getAttribute('alt') || img.getAttribute('title')) : '') || b.getAttribute('type') || '';
+            out.b.push({ l: String(label).slice(0, 60), u: img ? absUrl(img.currentSrc || img.getAttribute('src')) : '' });
+          }
+        }
+        out.a = findAvatar(row, bodyEl);
+        // some rows (Rumble rants, gifts) paint the picture as a background
+        var bg = !out.a && pick(row, R.avatarBg);
+        if (bg) { var m = /url\(["']?([^"')]+)/.exec((bg.style && bg.style.backgroundImage) || ''); if (m) out.a = absUrl(m[1]); }
+        return out;
+      }
+      // For the structure loader: is there an avatar picture on the row? (Only the address's host is written down, no names.)
+      function avatarProbe(row) {
+        var u = '';
+        try { u = findAvatar(row, pick(row, (opts.rich || {}).body)); } catch (e) { u = ''; }
+        if (!u) return { part: 'row', detail: 'avatar: no picture found on the row (the chat overlay shows a letter instead)' };
+        var host = ''; try { host = new URL(u).hostname; } catch (e) { host = ''; }
+        return { part: 'row', detail: 'avatar: picture found (' + host + ')' };
+      }
       // Names of the emotes that have a sound clip (kept in storage by the extension). A message that
       // holds one of them also leaves the page, even when it is not a command and "Read all chat" is off.
       var emoteNames = {};
@@ -106,6 +200,7 @@
         structProbed.add(el);
         var items;
         try { items = opts.probe(el) || []; } catch (e) { return; }
+        if (opts.rich) items = items.concat([avatarProbe(el)]);
         structReport.rows++;
         items.forEach(function (it) {
           if (!it || !it.part || !it.detail) return;
@@ -152,7 +247,17 @@
         safeSend({ type: 'chatstatus', platform: opts.platform, listening: !!(bound && bound.isConnected), seen: seenCount, last: lastCommand });
       }
 
-      function sigOf(info) { return info ? (info.id || '') + '|' + (info.user || '') + '|' + (info.text || '') : ''; }
+      function sigOf(info) { return info ? (info.id || '') + '|' + (info.user || '') + '|' + (info.text || '') + '|' + donKey(info) : ''; }
+      function donKey(info) { return info.don ? info.don.kind + ' ' + (info.don.text || '') + ' ' + (info.don.count || '') : ''; }
+      function isGone(el) { try { return !!(opts.deleted && opts.deleted(el)); } catch (e) { return false; } }
+      // A moderator removed a message: the page marks the row. Only rows that were sent on are reported, once.
+      function checkGone(node) {
+        var el = node && (node.nodeType === 1 ? node : node.parentElement);
+        var row = el && el.closest ? el.closest(opts.messageSelector) : null;
+        if (!delOn || !row || !rowLine.has(row) || reportedGone.has(row) || !isGone(row)) return;
+        reportedGone.add(row);
+        safeSend({ type: 'chatdel', platform: opts.platform, ids: [rowLine.get(row)] });
+      }
 
       function process(el) {
         if (dead || pending.has(el)) return;
@@ -163,14 +268,16 @@
           var info;
           try { info = opts.extract(el); } catch (e) { info = null; }
           try { structRow(el); } catch (e) { /* only a description of the page */ }
-          if (!info || !info.text) return;
+          if (!info || (!info.text && !info.don) || isGone(el)) return;
           var sig = sigOf(info);
           if (elSig.get(el) === sig) return;
           elSig.set(el, sig);
           seenCount++;
-          var text = String(info.text).replace(/[\u200b-\u200d\ufeff]/g, '').trim();
+          var text = String(info.text || '').replace(/[\u200b-\u200d\ufeff]/g, '').trim();
           var isBang = text.charAt(0) === '!';
-          if (!isBang && !forwardAll && !hasEmote(text)) return;
+          if (!isBang && !forwardAll && !chatOn && !(info.don && donVoice) && !hasEmote(text)) return;
+          var rich = null;
+          if (chatOn && opts.rich) { try { rich = richOf(el); } catch (e) { rich = null; } }
           var firstOfKind = false;
           if (isBang) {
             firstOfKind = lastCommand !== text.slice(0, 40);
@@ -181,15 +288,20 @@
             seenIds.push(info.id);
             if (seenIds.length > 500) seenIds.shift();
           }
-          var key = (info.user || '') + '|' + text;
+          var key = (info.user || '') + '|' + text + '|' + donKey(info);
           var now = Date.now();
           if (recent[key] && now - recent[key] < DUPLICATE_MS) return;
           recent[key] = now;
           Object.keys(recent).forEach(function (k) { if (now - recent[k] > 10000) delete recent[k]; });
           info.text = text;
           var sentAt = Date.now();
-          safeSend({ type: 'chat', platform: opts.platform, user: info.user || '', text: info.text, badges: info.badges || [], id: info.id || '',
-            ts: { cs: seenAt, cw: sentAt, hv: document.visibilityState === 'visible' ? 0 : 1 } });
+          var out = { type: 'chat', platform: opts.platform, user: info.user || '', text: info.text, badges: info.badges || [], id: info.id || '',
+            ts: { cs: seenAt, cw: sentAt, hv: document.visibilityState === 'visible' ? 0 : 1 } };
+          if (rich) out.rich = rich;
+          if (info.don) out.don = info.don;
+          out.lid = token.slice(0, 8) + '-' + (++lineNo);
+          rowLine.set(el, out.lid);
+          safeSend(out);
           if (firstOfKind) report();
         }, opts.settleMs || SETTLE_MS);
       }
@@ -230,6 +342,7 @@
 
       function attach(container) {
         if (observer) observer.disconnect();
+        if (goneObserver) goneObserver.disconnect();
         observer = null;
         bound = container;
         if (bound) {
@@ -243,6 +356,15 @@
           firstBind = false;
           observer = new MutationObserver(onMutations);
           observer.observe(bound, { childList: true, subtree: true, characterData: !!opts.watchInside });
+          if (opts.deleted) {
+            goneObserver = new MutationObserver(function (list) {
+              list.forEach(function (m) {
+                checkGone(m.target);
+                for (var i = 0; i < (m.addedNodes || []).length; i++) checkGone(m.addedNodes[i]);
+              });
+            });
+            goneObserver.observe(bound, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'is-deleted'] });
+          }
           try { structExisting(bound); } catch (e) { /* only a description of the page */ }
         }
         report();

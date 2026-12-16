@@ -25,6 +25,16 @@
     }
   }
 
+  // "Send test" speaks: gray while no voice program is connected
+  function voiceCheck() {
+    chrome.runtime.sendMessage({ type: 'voicestate' }, function (res) {
+      void chrome.runtime.lastError;
+      var voice = !!(res && res.voice);
+      $('test').disabled = !voice;
+      $('test').title = voice ? '' : 'No voice program is connected to the relay.';
+    });
+  }
+
   function refresh() {
     chrome.storage.local.get('config').then(function (res) {
       cfg = Object.assign({}, S.DEFAULTS, res.config || {});
@@ -55,6 +65,7 @@
     chrome.storage.local.get(['soundbites', 'rumbleEmotes']).then(function (res) {
       var n = ((res.soundbites && res.soundbites.names) || []).length;
       var e = Object.keys(res.rumbleEmotes || {}).length;
+      $('emClear').hidden = !e;
       $('sbinfo').textContent = n + ' clip' + (n === 1 ? '' : 's') + (e ? ', ' + e + ' Rumble emote' + (e === 1 ? '' : 's') + ' known' : '');
     });
     chrome.storage.session.get('stats').then(function (res) {
@@ -119,6 +130,8 @@
       return chrome.storage.local.set({ config: c });
     });
   });
+  // "Clear" clears nothing here: it opens the list in Settings
+  $('emClear').addEventListener('click', function () { chrome.tabs.create({ url: chrome.runtime.getURL('options.html#behavior') }); window.close(); });
   $('settings').addEventListener('click', function () { chrome.runtime.openOptionsPage(); window.close(); });
   // ---- the five OBS address buttons: copy the address; a small chain shows whether an OBS page is connected ----
   var CHAIN_ON = '<svg viewBox="0 0 16 16" fill="none" stroke="#2e9e4f" stroke-width="2" stroke-linecap="round"><rect x="1.5" y="5.5" width="8" height="5" rx="2.5"/><rect x="6.5" y="5.5" width="8" height="5" rx="2.5"/></svg>';
@@ -193,6 +206,7 @@
   refreshUrls(true);
   refresh();
   refreshChat();
-  setInterval(function () { refresh(); refreshChat(); gateCheck(false); paintUrls(); }, 3000);
+  setInterval(function () { refresh(); refreshChat(); gateCheck(false); voiceCheck(); paintUrls(); }, 3000);
+  voiceCheck();
   setInterval(function () { refreshUrls(false); }, 6000);
 })();

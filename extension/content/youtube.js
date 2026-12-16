@@ -2,12 +2,23 @@
 if (/^\/live_chat/.test(location.pathname)) VSCapture.start({
   platform: 'youtube',
   containerSelector: 'yt-live-chat-item-list-renderer #items',
-  messageSelector: 'yt-live-chat-text-message-renderer',
+  messageSelector: 'yt-live-chat-text-message-renderer, yt-live-chat-paid-message-renderer, yt-live-chat-paid-sticker-renderer, yt-live-chat-membership-item-renderer, ytd-sponsorships-live-chat-gift-purchase-announcement-renderer',
+  deleted: function (el) { return el.hasAttribute('is-deleted'); },
+  // for the chat overlay (Settings > Chatmaker): where the name, the message, the badges and the avatar are
+  rich: { name: '#author-name', body: '#message', badge: 'yt-live-chat-author-badge-renderer', avatar: '#author-photo img' },
   extract: function (el) {
+    function txt(sel) { var n = el.querySelector(sel); return n ? n.textContent.trim() : ''; }
+    var tag = String(el.tagName || '').toLowerCase();
     var msg = el.querySelector('#message');
-    if (!msg) return null;
-    var nameEl = el.querySelector('#author-name');
-    return { id: el.id || '', user: nameEl ? nameEl.textContent.trim() : '', text: msg.textContent };
+    var out = { id: el.id || '', user: txt('#author-name'), text: msg ? msg.textContent : '' };
+    if (tag === 'yt-live-chat-paid-message-renderer') out.don = { kind: 'superchat', text: txt('#purchase-amount') };
+    else if (tag === 'yt-live-chat-paid-sticker-renderer') out.don = { kind: 'sticker', text: txt('#purchase-amount-chip') };
+    else if (tag === 'yt-live-chat-membership-item-renderer') { out.don = { kind: 'sub', text: txt('#header-primary-text') }; if (!out.text.trim()) out.text = txt('#header-subtext'); }
+    else if (tag === 'ytd-sponsorships-live-chat-gift-purchase-announcement-renderer') {
+      var n = /\d+/.exec(txt('#primary-text'));
+      out.don = { kind: 'gifted', count: n ? +n[0] : 1 }; out.text = '';
+    } else if (!msg) return null;
+    return out;
   },
   // What a row looks like (structure loader and logger, see content/common.js). YouTube roles are only written down:
   // the reader does not use them; the relay checks the owner.

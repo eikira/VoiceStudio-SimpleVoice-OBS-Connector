@@ -2,6 +2,29 @@
 
 Short overview of what changed. Versions before 0.0.5 were private test versions.
 
+## 0.4.5
+Adds the chat overlay. Needs relay 0.2.5 or SimpleVoice OBS 1.2.5 (relay protocol 6) for it; speech works with older relays as before. Numbered 0.4.5 (0.4.2 rounded up).
+
+**New: 2. Chatmaker** (the settings sections after it moved down by one)
+- **Chat overlay for OBS:** the chat of Twitch, YouTube, Rumble and Kick as a Browser Source. One address for all platforms, one per platform, and optionally also on the global address. The relay keeps the look, so a changed look needs no new address.
+- **48 presets in six groups** (classic lists, retro and tech, cards and bubbles, moving chat, broadcast and focus, corner and minimal). **Save preset as…** keeps your own (up to 20; rename, delete; part of the backup). A preset never changes your filters, your notification sound or who may post links.
+- **8 layouts** (list, spotlight, grid, card deck, rain, danmaku, ticker, floating bubbles), 15 themes, 16 enter and 10 leave animations, a live preview, and *Remove after* to give a message a lifetime.
+- **Lines:** every line of a message has a **left, a center and a right section**; put any piece in any of them and order them there (for example the amount left and the time right). Every piece can sit at the top, middle or bottom of its line. Avatar, badges (pictures, drawn icons, text, letters, dots), name, platform, time and message.
+- **Look:** sizes, fonts, colours, avatar, badges, time and names; size, font, weight, colour and an **outline around the letters** for name, message, time, badges and donation amount.
+- **Donations stand out:** Rumble rants, Super Chats, stickers, memberships, gifted subscriptions, subscriptions, raids, bits and Twitch notices. Four amount ranges, each with box colour, opacity, glow, pin time and *May post links*. A donation is pinned for its time, then **joins the chat**. Optional extra sound; optional **donation voice** ("Name donated five dollars: message") on the global address, with amounts said in words.
+- **Chat controls:** a page to **pin, unpin and delete** messages, as an OBS dock or a browser tab, on any PC in the relay's network. Its address holds a control key; **New key** replaces it. The overlay itself shows no controls.
+- **Links** (http://, https://, www.) show as **[Link]**, except from mods and the channel owner (default), a donation range that may, or everyone; *No links from anybody* beats all. The voice says "link".
+- **Filters and notification sound:** hide bots, words, roles, platforms and !commands; a beep for new messages that only you hear (OBS *Monitor Only*); *Max characters per message* limits everything shown and spoken.
+- Messages a moderator deletes leave the overlay; **Clear overlay**; **Send test line** and **Send test donation** with changing made-up chat; **Forget emotes** in *6. Behavior*.
+
+**Other changes**
+- With no voice program behind the standalone relay, or with SimpleVoice OBS's engine set to **None**, everything that needs a voice is gray, and a box above it says why (and suggests SimpleVoice OBS). Nothing is sent to be spoken.
+- The role check text now says what it does: the relay is asked only when the chat badges are not enough, and it can only add rights.
+- The settings page has a large preview on the left and the settings on the right.
+
+**Tested:** 140 tests pass (Node, Linux), the overlay and the chat controls against a real relay in a browser on Windows, the new settings page with a stand-in for the extension API.
+**Not verified:** a real live chat on any platform (Rumble was built from its chat page's own source and tried with made-up rows; Twitch and YouTube element names come from public sources and were not tried; Kick has no donation or deletion support yet), OBS's own browser and dock, the chat controls from a second PC, the extension installed in Chrome and Firefox.
+
 ## 0.4.2
 Needs the same relays as 0.4.1 (relay 0.2.0 or SimpleVoice OBS 1.2.0 for the role check; 0.2.1 and 1.2.2 recommended). Small fix release; no change in what the extension sends.
 

@@ -5,6 +5,11 @@
 // (data-js-emote=":bbc:" next to the same picture) add to it. The list is kept and only grows.
 // A picture in a chat message is then turned back into :name: when that name has a sound clip.
 var emoteByPicture = {};
+var emoteFrom = {};       // picture file -> the channel that owns the emote (for "forget" in Settings)
+var forgotten = {};       // forgotten while this page is open: not learned again before it is loaded again
+function keepEmotes() {
+  try { chrome.storage.local.set({ rumbleEmotes: emoteByPicture, rumbleEmoteFrom: emoteFrom }); } catch (e) { /* extension reloaded */ }
+}
 function pictureKey(img) {
   var src = String(img.getAttribute('src') || '').split('?')[0];
   return src.split('/').pop();
@@ -15,11 +20,9 @@ function learnEmotes() {
     var name = String(el.getAttribute('data-js-emote') || '').replace(/:/g, '').trim();
     var img = el.tagName === 'IMG' ? el : el.querySelector('img');
     var key = img ? pictureKey(img) : '';
-    if (name && key && emoteByPicture[key] !== name) { emoteByPicture[key] = name; added = true; }
+    if (name && key && !forgotten[key] && emoteByPicture[key] !== name) { emoteByPicture[key] = name; added = true; }
   });
-  if (added) {
-    try { chrome.storage.local.set({ rumbleEmotes: emoteByPicture }); } catch (e) { /* extension reloaded */ }
-  }
+  if (added) keepEmotes();
 }
 // The emote list inside the page's own script (see parseEmoteGroups in lib/shared.js). Tried until it is found.
 function learnFromPageData() {
@@ -36,12 +39,12 @@ function learnFromPageData() {
     r.groups.forEach(function (g) {
       g.emotes.forEach(function (e) {
         var key = String(e.file).split('?')[0].split('/').pop();
-        if (key && emoteByPicture[key] !== e.name) { emoteByPicture[key] = e.name; added = true; }
+        if (!key || forgotten[key]) return;
+        var owner = g.sitewide ? 'Rumble, for every channel' : String(g.channel || '').slice(0, 80);
+        if (emoteByPicture[key] !== e.name || (owner && emoteFrom[key] !== owner)) { emoteByPicture[key] = e.name; if (owner) emoteFrom[key] = owner; added = true; }
       });
     });
-    if (added) {
-      try { chrome.storage.local.set({ rumbleEmotes: emoteByPicture }); } catch (e) { /* extension reloaded */ }
-    }
+    if (added) keepEmotes();
   });
   return found;
 }
@@ -51,14 +54,23 @@ var pageDataTimer = setInterval(function () {
 }, 1000);
 
 try {
-  chrome.storage.local.get('rumbleEmotes', function (r) {
-    var saved = (r && r.rumbleEmotes) || {};
+  chrome.storage.local.get(['rumbleEmotes', 'rumbleEmoteFrom'], function (r) {
+    var saved = (r && r.rumbleEmotes) || {}, from = (r && r.rumbleEmoteFrom) || {};
     Object.keys(saved).forEach(function (k) { if (!emoteByPicture[k]) emoteByPicture[k] = saved[k]; });
+    Object.keys(from).forEach(function (k) { if (!emoteFrom[k]) emoteFrom[k] = from[k]; });
     learnEmotes();
     learnFromPageData();
   });
 } catch (e) { /* extension reloaded */ }
 setInterval(learnEmotes, 4000);
+// Settings "forget": drop them here too, else this page would write them back.
+try {
+  chrome.storage.onChanged.addListener(function (changes, area) {
+    var gone = area === 'local' && changes.rumbleForgot && changes.rumbleForgot.newValue;
+    if (!gone) return;
+    (gone.keys || []).forEach(function (k) { forgotten[k] = 1; delete emoteByPicture[k]; delete emoteFrom[k]; });
+  });
+} catch (e) { /* extension reloaded */ }
 
 // At most once every 2 seconds, so a busy chat does not make the page read its data again and again.
 var lastRelearn = 0;
@@ -129,9 +141,11 @@ function rowClasses(el) { return quote(String(el.className || '').replace(/\bjs-
 function probeRow(el) {
   var out = [];
   if (el.classList.contains('chat-history--rant')) {
-    out.push({ part: 'row', detail: 'rant row (paid message): the reader does not read rants' });
+    out.push({ part: 'row', detail: 'rant row (paid message): read as a donation' });
     return out;
   }
+  if (el.querySelector('.js-chat-gift__author-name')) { out.push({ part: 'row', detail: 'gift row: read as a donation' }); return out; }
+  if (el.classList.contains('chat-history__incoming-raid-container')) { out.push({ part: 'row', detail: 'raid row: read as a donation' }); return out; }
   if (el.querySelector('.chat-history--notification, .chat-history--general-notification')) {
     out.push({ part: 'row', detail: 'notification row: not a chat message' });
     return out;
@@ -178,13 +192,34 @@ function probeRow(el) {
 var rumbleOpts = {
   platform: 'rumble',
   containerSelector: '#chat-history-list, .chat--height',
-  messageSelector: '.chat-history--row',
+  // rows of the list: messages, rants, subscription notices, gifts and raids (the last two are not .chat-history--row)
+  messageSelector: '.chat-history--row, #chat-history-list > li',
+  // for the chat overlay (Settings > Chatmaker); the avatar is looked for by its name (see findAvatar in content/common.js)
+  rich: { name: '.chat-history--username, .chat-history--rant-username, .chat-history--notification-username', body: '.chat-history--message, .chat-history--rant-text', badge: '.chat-history--badges-wrapper img', avatarBg: '.chat--profile-pic' },
+  // Rumble marks a message a moderator removed (and every message of a muted user) with this class.
+  deleted: function (el) { return el.classList.contains('chat-history--row--deleted'); },
   settleMs: 350,
   extract: function (el) {
-    var msg = el.querySelector('.chat-history--message');
+    var isEmote = rumbleOpts.isEmote || function () { return false; };
+    var id = el.getAttribute('data-message-id') || '';
+    function txt(sel) { var n = el.querySelector(sel); return n ? n.textContent.trim() : ''; }
+    // gifted subscriptions: their own row, not a .chat-history--row
+    if (el.querySelector('.js-chat-gift__author-name')) {
+      return { id: id, user: txt('.js-chat-gift__author-name'), badges: [], text: '', don: { kind: 'gifted', count: parseInt(txt('.js-chat-gift__gift-count'), 10) || 1 } };
+    }
+    if (el.classList.contains('chat-history__incoming-raid-container')) {
+      return { id: id, user: txt('[data-js="raid_owner_name"]'), badges: [], text: '', don: { kind: 'raid' } };
+    }
+    // a subscription (or Locals supporter) notice
+    if (el.querySelector('.chat-history--notification')) {
+      return { id: id, user: txt('.chat-history--notification-username'), badges: rowBadges(el), text: txt('.chat-history--notification-text'), don: { kind: 'sub' } };
+    }
+    var rant = el.classList.contains('chat-history--rant');
+    var msg = el.querySelector(rant ? '.chat-history--rant-text' : '.chat-history--message');
     if (!msg) return null;
-    var nameEl = el.querySelector('.chat-history--username');
-    return { id: el.getAttribute('data-message-id') || '', user: nameEl ? nameEl.textContent.trim() : '', badges: rowBadges(el), text: messageText(msg, rumbleOpts.isEmote || function () { return false; }) };
+    var out = { id: id, user: txt(rant ? '.chat-history--rant-username' : '.chat-history--username'), badges: rowBadges(el), text: messageText(msg, isEmote) };
+    if (rant) out.don = { kind: 'rant', text: txt('.chat-history--rant-price') };
+    return out;
   },
   probe: probeRow
 };

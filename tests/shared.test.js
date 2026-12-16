@@ -1027,3 +1027,33 @@ test('structure: the chat page sends one short report, and counts for the logger
   assert.deepStrictEqual(items.find((i) => i.odd), { part: 'roles', detail: 'UNKNOWN', odd: true, n: 1 });
   assert.strictEqual(reports().length, 1, 'still one report per page');
 });
+
+test('a name in the Chatmaker filter list is ignored completely, like one in the ignored names', () => {
+  const cfg = { ignoredNames: 'Nightbot', chat: { s: { ignore: 'badguy, @Other' } } };
+  assert.strictEqual(S.isIgnoredName(cfg, 'BadGuy'), true);
+  assert.strictEqual(S.isIgnoredName(cfg, 'other'), true);
+  assert.strictEqual(S.isIgnoredName(cfg, 'nightbot'), true);
+  assert.strictEqual(S.isIgnoredName(cfg, 'friend'), false);
+  assert.strictEqual(S.isIgnoredName({ ignoredNames: '' }, 'friend'), false);
+});
+
+test('a forgotten emote is not written back by a chat page that is open', () => {
+  const vm = require('vm'), fs = require('fs'), path = require('path');
+  const writes = [], changed = [], intervals = [];
+  let button = { getAttribute: () => ':kept:', tagName: 'IMG' };
+  const img = (name, file) => ({ tagName: 'IMG', getAttribute: (a) => (a === 'src' ? '/e/' + file : ':' + name + ':') });
+  const ctx = vm.createContext({
+    Date, Object, String, Array, Math, location: { pathname: '/chat/popup/1' }, self: {}, VSCapture: { start() {} },
+    document: { querySelectorAll: (q) => (q === '[data-js-emote]' ? [img('old', 'old.png'), img('kept', 'kept.png')] : []) },
+    setInterval: (f) => { intervals.push(f); return intervals.length; }, clearInterval() {},
+    chrome: { runtime: { sendMessage() {} }, storage: {
+      local: { get: (k, cb) => cb({}), set: (o) => writes.push(JSON.parse(JSON.stringify(o))) },
+      onChanged: { addListener: (f) => changed.push(f) } } }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'content', 'rumble.js'), 'utf8'), ctx);
+  assert.deepStrictEqual(Object.values(writes[writes.length - 1].rumbleEmotes).sort(), ['kept', 'old']);
+  changed.forEach((f) => f({ rumbleForgot: { newValue: { keys: ['old.png'] } } }, 'local'));
+  const before = writes.length;
+  intervals.forEach((f) => f());
+  assert.strictEqual(writes.length, before, 'nothing is learned again on this page');
+});
