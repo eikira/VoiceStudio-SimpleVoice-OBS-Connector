@@ -926,7 +926,7 @@
       .replace(/[ \t]{2,}/g, ' ').trim();
   }
 
-  // ---- Debug timing (test build): turns the saved steps into text to copy ----
+  // ---- Debug timing: turns the saved steps into text to copy ----
   var DBG_LABELS = {
     cs: 'chat page saw the message', cw: 'chat page timer fired (after its wait)',
     ba: 'background script got the message', bh: 'handling started (after any message before it)', bc: 'settings read',

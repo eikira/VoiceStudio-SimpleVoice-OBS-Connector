@@ -14,7 +14,7 @@
   var lastMine = '';   // the own preset that was chosen last: "Save preset as…" offers its name again
   var opt = {};
 
-  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  var el = window.UIKit.el;
 
   // ---------------------------------------------------------------- one control per field
   function makeControl(f) {
@@ -413,6 +413,8 @@
       line.querySelector('.ucopy').disabled = false;
       line.classList.toggle('off', !on);
     });
+    var roll = document.querySelector('.urlLine[data-which="chat-credits"]');
+    if (roll && chat.cr) { roll.querySelector('input').value = V.creditsUrl(chat, relayGetter()); roll.querySelector('.ucopy').disabled = !chat.cr.id; roll.classList.toggle('off', !chat.cr.on); }
     var ctl = document.querySelector('.urlLine[data-which="chat-control"]');
     if (ctl) { ctl.querySelector('input').value = V.controlUrl(chat, relayGetter()); ctl.querySelector('.ucopy').disabled = false; ctl.classList.toggle('off', !chat.on); }
   }
@@ -464,6 +466,10 @@
     document.querySelectorAll('[data-cmpl]').forEach(function (c) {
       c.addEventListener('change', function () { chat.plats[c.dataset.cmpl] = c.checked; refresh(); });
     });
+    var roll = document.querySelector('.urlLine[data-which="chat-credits"]');
+    roll.querySelector('.ucopy').addEventListener('click', function () {
+      navigator.clipboard.writeText(roll.querySelector('input').value).then(function () { opts.status('Credits address copied. Add it in OBS as a Browser Source on your credits scene.', 'good'); });
+    });
     var ctl = document.querySelector('.urlLine[data-which="chat-control"]');
     ctl.querySelector('.unew').addEventListener('click', function () {
       if (!confirm('Make a new control key? The old Chat controls address stops working: copy the new one into the OBS dock again.')) return;
@@ -506,6 +512,8 @@
       chat = V.sanitizeChat(c);
       if (!chat.id) chat.id = V.randomChatId();
       if (!chat.ck) chat.ck = V.randomControlKey();
+      if (window.CreditsUI) window.CreditsUI.fill(chat);
+      if (window.EmojiUI) window.EmojiUI.fill(chat);
       state = chat.s;
       lastMine = chat.preset.indexOf('my-') === 0 ? chat.preset : '';
       if (ctls.fs) { syncControls(); rowsUI.render(); buildPresets($('cmPresets')); paintAddress(); sendStyle(); }

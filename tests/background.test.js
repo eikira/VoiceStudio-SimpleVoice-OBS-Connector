@@ -50,10 +50,11 @@ function make(cfgPatch, opts) {
   }
   async function fetch(url, o) {
     const auth = o && o.headers && o.headers.Authorization;
-    if (url.startsWith('http://127.0.0.1:8787')) calls.push({ url, auth });
+    if (url.startsWith('http://127.0.0.1:8787')) calls.push({ url, auth, body: o && o.body });
     const isSv = (store.local.config.engine || 'voicestudio') === 'simplevoice';
     if (url.endsWith('/info')) return ok(Object.assign({ name: isSv ? 'SimpleVoice OBS Relay' : 'VoiceStudio OBS Connector Relay', kind: isSv ? 'simplevoice' : 'voicestudio', version: isSv ? '1.1.0' : '0.1.5', protocol: 5 }, opts.info || {}));
     if (url.startsWith('http://127.0.0.1:8787') && !url.endsWith('/info') && !signedWith(auth, o, url, relaySecret)) return { ok: false, status: 401, json: async () => ({ ok: false }) };
+    if (url.endsWith('/v1/alerts/chatname') || url.includes('/v1/credits/') || url.includes('/v1/emoji/')) return ok({ ok: true });
     if (url.endsWith('/v1/chat/style')) { styleCalls.push(JSON.parse(o.body)); return ok({ ok: true }); }
     if (url.includes('/status')) return ok({ ok: true, listeners: 1 });
     if (url.endsWith('/vs/health')) return opts.voiceDown ? { ok: false, status: 502, json: async () => ({}) } : ok({ status: 'healthy' });
@@ -78,6 +79,7 @@ function make(cfgPatch, opts) {
     return { ok: false, status: 404, json: async () => ({}) };
   }
   const ctx = vm.createContext({ chrome, fetch, self: {}, crypto: require('crypto').webcrypto, TextEncoder, Uint8Array, ArrayBuffer, Response, FormData, Blob, console, setTimeout, clearTimeout, AbortController, Promise, Date, Map, Array, Object, JSON, String, Number, Math, URL });
+  vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'emoji.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'chatmaker.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'shared.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'background.js'), 'utf8'), ctx);
@@ -571,4 +573,80 @@ test('removed messages: an order to remove them goes to every chat room, unless 
   off.listener({ type: 'chatdel', platform: 'rumble', ids: ['ab-1'] }, { id: 'x', tab: { id: 1 } }, () => {});
   await new Promise((r) => setTimeout(r, 60));
   assert.strictEqual(off.posts.length, 0);
+});
+
+test('SimpleVoice alerts: a Rumble rant or gift tells the relay the name the chat shows', async () => {
+  const h = make({}, { info: { protocol: 6 } });
+  const send = (platform, don, text) => new Promise((r) => h.listener({ type: 'chat', platform, user: 'The Channel', text, badges: [], id: platform + text + don.kind, don }, { id: 'x' }, r));
+  await send('rumble', { kind: 'rant', text: '$2' }, 'Buy razor');
+  await send('rumble', { kind: 'gifted', count: 5 }, '');
+  await send('rumble', { kind: 'sub' }, 'x');
+  await send('twitch', { kind: 'bits', text: '100' }, 'y');
+  await sleep(60);
+  const notes = h.calls.filter((c) => c.url.endsWith('/v1/alerts/chatname'));
+  assert.strictEqual(notes.length, 2, 'rants and gifts of Rumble only');
+  const bodies = notes.map((c) => JSON.parse(c.body));
+  assert.deepStrictEqual(bodies[0], { kind: 'tip', name: 'The Channel', text: 'Buy razor', amount: 2 });
+  assert.deepStrictEqual(bodies[1], { kind: 'gift', name: 'The Channel', text: '', amount: 5 });
+});
+
+test('credits: everyone who takes part is sent to the relay in one bunch, with the look; switched off sends nothing', async () => {
+  const h = make({ chat: { cr: { on: true, id: 'creditsabcdefgh123', hours: 12 } } }, { info: { protocol: 6 } });
+  const send = (user, don, text) => new Promise((r) => h.listener({ type: 'chat', platform: 'rumble', user, text, badges: [], id: user + text, don }, { id: 'x' }, r));
+  await send('Anna', undefined, 'hi'); await send('Ben', { kind: 'rant', text: '$5' }, 'yo'); await send('Cleo', { kind: 'gifted', count: 3 }, ''); await send('Raider', { kind: 'raid' }, '');
+  await sleep(2400);
+  const add = h.calls.filter((c) => c.url.endsWith('/v1/credits/add'));
+  assert.strictEqual(add.length, 1);
+  assert.deepStrictEqual(JSON.parse(add[0].body).entries.map((e) => [e.name, e.kind, e.amount, e.chatted]), [['Anna', 'chat', 0, true], ['Ben', 'tip', 5, true], ['Cleo', 'gift', 3, false]]);
+  const look = JSON.parse(h.calls.filter((c) => c.url.endsWith('/v1/credits/look'))[0].body);
+  assert.strictEqual(look.id, 'creditsabcdefgh123'); assert.strictEqual(look.hours, 12);
+  const off = make({}, { info: { protocol: 6 } });
+  await new Promise((r) => off.listener({ type: 'chat', platform: 'rumble', user: 'U', text: 'hi', badges: [], id: '1' }, { id: 'x' }, r));
+  await sleep(2400);
+  assert.strictEqual(off.calls.filter((c) => c.url.includes('/v1/credits/')).length, 0);
+});
+
+test('emoji overlay: the emojis of a line, its pictures and the sender\'s roles go to the relay; a line without any does not', async () => {
+  const h = make({ overlayId: 'abc00000000', chat: { em: { on: true, id: 'emojiabcdefgh1234', global: true, s: { move: 'rain' } } } }, { info: { protocol: 6 } });
+  const send = (user, p, extra) => new Promise((r) => h.listener(Object.assign({ type: 'chat', platform: 'rumble', user, text: p.filter((x) => typeof x === 'string').join(' '), badges: [], id: user, rich: { p, b: [] } }, extra || {}), { id: 'x' }, r));
+  await send('Anna', ['hot 🔥🔥', { u: 'https://x.example/r+smile.gif', a: ':r+smile:' }], { badges: ['moderator'] });
+  await send('Ben', ['just words']);
+  await send('Cleo', ['!burst']);
+  await sleep(500);
+  const items = h.calls.filter((c) => c.url.endsWith('/v1/emoji/add')).flatMap((c) => JSON.parse(c.body).items);
+  assert.deepStrictEqual(items.map((i) => i.user), ['Anna', 'Cleo']);
+  assert.deepStrictEqual(items[0].emotes, [{ c: '🔥' }, { c: '🔥' }, { u: 'https://x.example/r+smile.gif', n: 'r+smile' }]);
+  assert.ok(items[0].roles.indexOf('moderator') !== -1);
+  assert.strictEqual(items[1].cmd, '!burst');
+  const looks = h.calls.filter((c) => c.url.endsWith('/v1/emoji/look')).map((c) => JSON.parse(c.body));
+  assert.deepStrictEqual(looks.slice(0, 2).map((l) => [l.id, !!l.style]), [['emojiabcdefgh1234', true], ['abc00000000', true]]);
+});
+
+test('donation voice: SimpleVoice is told which alert it takes turns with; VoiceStudio and the test line are not', async () => {
+  const CHAT = 'chatabcdefghijklmnopq1';
+  const run = async (patch, msg) => {
+    const h = make(Object.assign({ chat: { on: false, id: CHAT, dv: { on: true, voice: 'money', order: 'before' } } }, patch), { info: { protocol: 6 } });
+    h.listener(Object.assign({ type: 'chat', platform: 'rumble', user: 'Rich', text: '', badges: [], id: 'g1' }, msg), { id: 'x' }, () => {});
+    await new Promise((r) => setTimeout(r, 60));
+    return h.posts.filter((p) => p.voice === 'money')[0];
+  };
+  const gift = { don: { kind: 'gifted', count: 5 } };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify((await run({}, gift)).turn)), { kind: 'gift', name: 'Rich', amount: 5, order: 'before' });
+  assert.strictEqual((await run({ engine: 'voicestudio' }, gift)).turn, undefined);
+  assert.strictEqual((await run({}, Object.assign({ lid: 'test-1' }, gift))).turn, undefined);
+});
+
+test('emote-only messages: each one reaches the chat overlay, also two different ones right after each other', async () => {
+  const CHAT = 'chatabcdefghijklmnopq1';
+  const h = make({ chat: { on: true, id: CHAT } }, { info: { protocol: 6 } });
+  const send = (file) => new Promise((r) => h.listener({ type: 'chat', platform: 'rumble', user: 'Fan', text: '', badges: [],
+    rich: { c: '', a: '', b: [], p: [{ u: 'https://example.test/' + file, a: '' }] } }, { id: 'x' }, r));
+  await send('one.png');
+  await send('two.png');
+  await send('two.png'); // the same again within 3 seconds: a repeat, as for words
+  await new Promise((r) => setTimeout(r, 80));
+  const lines = h.posts.filter((p) => p.kind === 'chatline');
+  assert.strictEqual(lines.length, 2);
+  assert.ok(lines[0].text.includes('one.png') && lines[1].text.includes('two.png'));
+  assert.strictEqual(h.posts.length, 2, 'nothing is spoken');
 });

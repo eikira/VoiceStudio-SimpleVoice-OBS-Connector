@@ -14,9 +14,9 @@
   <a class="nav" href="#pairing" data-page="pairing">Pairing</a>
   <div class="grp">Settings</div>
   <a class="nav" href="#obsurls" data-page="obsurls">1. OBS addresses</a>
-  <a class="nav" href="#chatmaker" data-page="chatmaker">2. Chatmaker</a>
+  <a class="nav" href="#chatmaker" data-page="chatmaker">2. Chatmaker + Credits</a>
   <a class="nav" href="#commands" data-page="commands">3. Commands and voices</a>
-  <a class="nav" href="#soundbites" data-page="soundbites">4. Soundbites</a>
+  <a class="nav" href="#soundbites" data-page="soundbites">4. Soundbites + Emojis</a>
   <a class="nav" href="#readall" data-page="readall">5. Read all chat</a>
   <a class="nav" href="#behavior" data-page="behavior">6. Behavior</a>
   <a class="nav" href="#updates" data-page="updates">7. Updates</a>
@@ -75,24 +75,26 @@
       <div class="urlLine" data-which="youtube"><span class="urlName"><img src="icons/url-youtube.webp" alt="" style="height:24px;width:auto"> YouTube</span><input type="text" readonly aria-label="YouTube address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new address. The old one stops working.">New ID</button><span class="uconn"></span></div>
       <div class="urlLine" data-which="twitch"><span class="urlName"><img src="icons/url-twitch.webp" alt="" style="height:24px;width:auto"> Twitch</span><input type="text" readonly aria-label="Twitch address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new address. The old one stops working.">New ID</button><span class="uconn"></span></div>
       <div class="urlLine" data-which="kick"><span class="urlName"><img src="icons/url-kick.webp" alt="" style="height:24px;width:auto"> Kick (not tested by the author)</span><input type="text" readonly aria-label="Kick (not tested by the author) address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new address. The old one stops working.">New ID</button><span class="uconn"></span></div>
-      <div class="urlSub">Chat overlay (2. Chatmaker)</div>
+      <div class="urlSub">Chat, credits and emoji overlays</div>
       <div class="urlLine chatLine" data-which="chat-all"><span class="urlName"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M4 4h16a2 2 0 012 2v10a2 2 0 01-2 2H9l-5 4v-4a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg> Chat, all platforms</span><input type="text" readonly aria-label="Chat, all platforms address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new chat address. The old ones stop working.">New ID</button><span class="uconn"></span></div>
       <div class="urlLine chatLine" data-which="chat-rumble"><span class="urlName"><img src="icons/url-rumble.webp" alt="" style="height:24px;width:auto"> Chat, Rumble</span><input type="text" readonly aria-label="Chat, Rumble address"><button class="small ucopy">Copy</button><span></span><span class="uconn"></span></div>
       <div class="urlLine chatLine" data-which="chat-youtube"><span class="urlName"><img src="icons/url-youtube.webp" alt="" style="height:24px;width:auto"> Chat, YouTube</span><input type="text" readonly aria-label="Chat, YouTube address"><button class="small ucopy">Copy</button><span></span><span class="uconn"></span></div>
       <div class="urlLine chatLine" data-which="chat-twitch"><span class="urlName"><img src="icons/url-twitch.webp" alt="" style="height:24px;width:auto"> Chat, Twitch</span><input type="text" readonly aria-label="Chat, Twitch address"><button class="small ucopy">Copy</button><span></span><span class="uconn"></span></div>
       <div class="urlLine chatLine" data-which="chat-kick"><span class="urlName"><img src="icons/url-kick.webp" alt="" style="height:24px;width:auto"> Chat, Kick</span><input type="text" readonly aria-label="Chat, Kick address"><button class="small ucopy">Copy</button><span></span><span class="uconn"></span></div>
       <div class="urlLine chatLine" data-which="chat-control"><span class="urlName"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M14 2l8 8-3 1-4 4v5l-2 2-4-4-5 5-1-1 5-5-4-4 2-2h5l4-4z"/></svg> Chat controls (pin, delete)</span><input type="text" readonly aria-label="Chat controls address"><button class="small ucopy">Copy</button><button class="small unew" title="Makes a new control key. The old Chat controls address stops working.">New key</button><span class="uconn"></span></div>
+      <div class="urlLine chatLine" data-which="chat-credits"><span class="urlName"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M4 3h16v18H4zM7 7h10v2H7zM7 11h10v2H7zM7 15h6v2H7z"/></svg> Credits roll</span><input type="text" readonly aria-label="Credits roll address"><button class="small ucopy">Copy</button><span></span><span class="uconn"></span></div>
+      <div class="urlLine chatLine" data-which="chat-emoji"><span class="urlName"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zM8.5 8a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm7 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM12 18c-2.4 0-4.4-1.5-5.2-3.5h10.4C16.4 16.5 14.4 18 12 18z"/></svg> Emojis</span><input type="text" readonly aria-label="Emoji overlay address"><button class="small ucopy">Copy</button><span></span><span class="uconn"></span></div>
     </div>
     <div class="toolbar"><button class="small" id="refreshUrls">Refresh</button></div>
     <div class="status" id="urlStatus"></div>
-    <details class="info"><summary>Info</summary><div class="lines"><div>No size needed; the page is invisible. Tick "Control audio via OBS" if you want it on its own mixer track.</div><div>The addresses hold only an ID, no secret.</div><div>The relay (SimpleVoice OBS) makes and keeps the addresses. The list shown here is the last one the extension got; <b>Refresh</b> asks again. A green chain means an OBS page is connected to that address.</div><div><b>New ID</b> makes a new address and the old one stops working: paste the new address into your OBS sources again.</div><div>VoiceStudio has one address only; the platform rows stay grey.</div><div>The <b>Chat</b> addresses (see 2. Chatmaker) show only the chat: all platforms together, or one platform each. The relay holds your chat look, so after you change it nothing needs to be pasted again. With the switch in the Chatmaker the chat also appears on the global address.</div><div><b>Chat controls</b> is not for a source on your scene. Add it in OBS under <b>Docks &gt; Custom Browser Docks</b>, or open it in a browser tab, on any PC in the relay's own network (also the PC that runs it). The address holds a control key; <b>New key</b> replaces it. It lists new chat lines with <b>Pin</b>, <b>Unpin</b> and <b>Delete</b>; what you do there shows on every open chat overlay. Delete removes the line from your overlay only, not from the platform. Viewers never see the controls.</div></div></details>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Set the source's <b>width and height to your full canvas size</b> (for example 1920 x 1080): all editors are laid out on the canvas, and alerts, chat and pictures show on it. Tick "Control audio via OBS" if you want it on its own mixer track.</div><div>The addresses hold only an ID, no secret.</div><div>The relay (SimpleVoice OBS) makes and keeps the addresses. The list shown here is the last one the extension got; <b>Refresh</b> asks again. A green chain means an OBS page is connected to that address.</div><div><b>New ID</b> makes a new address and the old one stops working: paste the new address into your OBS sources again.</div><div>VoiceStudio has one address only; the platform rows stay grey.</div><div>The <b>Chat</b> addresses (see 2. Chatmaker) show only the chat: all platforms together, or one platform each. The relay holds your chat look, so after you change it nothing needs to be pasted again. With the switch in the Chatmaker the chat also appears on the global address.</div><div><b>Chat controls</b> is not for a source on your scene. Add it in OBS under <b>Docks &gt; Custom Browser Docks</b>, or open it in a browser tab, on any PC in the relay's own network (also the PC that runs it). The address holds a control key; <b>New key</b> replaces it. It lists new chat lines with <b>Pin</b>, <b>Unpin</b> and <b>Delete</b>; what you do there shows on every open chat overlay. Delete removes the line from your overlay only, not from the platform. Viewers never see the controls.</div></div></details>
   </div>
 </section>
 <section class="page" id="chatmaker" hidden>
-  <div class="head"><div><h1>2. Chatmaker</h1><p>Shows the live chat in OBS the way you design it: lines, avatars, badges, time, animations.</p></div></div>
+  <div class="head"><div><h1>2. Chatmaker + Credits</h1><p>Shows the live chat in OBS the way you design it, and rolls the credits at the end of your stream.</p></div></div>
   <div class="cmLayout">
   <div class="cmLeft">
-  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="presets">Presets</a><a href="#" role="tab" data-tab="lines">Lines</a><a href="#" role="tab" data-tab="look">Look</a><a href="#" role="tab" data-tab="motion">Motion</a><a href="#" role="tab" data-tab="donations">Donations</a><a href="#" role="tab" data-tab="filters">Filters+Notification sound</a></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="presets">Presets</a><a href="#" role="tab" data-tab="lines">Lines</a><a href="#" role="tab" data-tab="look">Look</a><a href="#" role="tab" data-tab="motion">Motion</a><a href="#" role="tab" data-tab="donations">Donations</a><a href="#" role="tab" data-tab="filters">Filters+Notification sound</a><a href="#" role="tab" data-tab="credits">Credits</a></div>
   <div class="pane cmTop">
     <label class="inline"><input type="checkbox" id="cmOn"> Show chat lines in the chat overlay</label>
     <div class="cmSwitches">
@@ -107,6 +109,17 @@
     <details class="info"><summary>Info</summary><div class="lines"><div>The relay shows the chat page. In OBS add a Browser Source with one of the <b>Chat</b> addresses in 1. OBS addresses (all platforms together, or one platform). Set its width and height to your canvas. Needs a relay with chat support (protocol 6).</div><div>When this is on, <b>every</b> chat line (not only commands) is sent to your relay, only to be drawn. Nothing is read aloud because of it. Platforms you untick send nothing.</div><div><b>Also on the global address</b> shows the chat behind the alerts on the global address too. Off: the global address stays voices, alerts and soundbites only.</div><div>What is sent: the name, the message with its emote pictures, the badges, the colour and the avatar picture address of each line.</div><div>Avatars are taken from the chat page when the site shows them. If a site shows none, a letter is used (Lines &rarr; Avatar).</div></div></details>
   </div>
   <div class="cmSticky" id="cmPreview"></div>
+  <div class="crLeft">
+    <div class="pane">
+      <label class="inline"><input type="checkbox" id="crOn"> Collect names for the credits</label>
+      <div class="cmSwitches"><button class="small" id="crTest" type="button" title="Made-up names on your OBS source; your list is not touched">Test roll</button> <button class="small" id="crStopTest" type="button">Stop test</button> <button class="small" id="crRoll" type="button" title="Rolls the names collected so far">Roll my list</button> <button class="small" id="crReset" type="button">Reset list</button>
+        <label class="inline">Empty the list <input type="number" id="crHours" min="1" max="24" style="width:4.5em"> hours after the last chat message</label></div>
+      <div class="status" id="crStat"></div>
+      <div class="row-line"><label for="crUrl" style="margin:0">Credits roll address</label><input type="text" id="crUrl" readonly style="flex:1"><button class="small" id="crCopy" type="button">Copy</button></div>
+      <details class="info"><summary>Info</summary><div class="lines"><div>Add the <b>Credits roll</b> address from 1. OBS addresses as a Browser Source on your credits scene, width and height = your canvas. The roll starts from the top every time you switch to that scene.</div><div>Names are collected while the extension reads the chats, after you click <b>Save</b>. Followers come from a platform connected in SimpleVoice OBS. People who only watched cannot be listed.</div></div></details>
+    </div>
+    <div id="crPreview"></div>
+  </div>
   </div>
   <div class="cmRight">
   <div id="cmBody">
@@ -121,11 +134,13 @@
         <label class="inline"><input type="checkbox" id="dvOn"> Always read donations with this voice</label>
         <div id="dvVoice"></div>
         <label class="inline">Volume <input type="range" id="dvVol" min="0.5" max="1.5" step="0.1" value="1"> <output id="dvVolOut">1x</output></label>
+        <label class="inline svOnly">With an alert for the same donation, the voice speaks <select id="dvOrder"><option value="after">after the alert</option><option value="before">before the alert</option></select></label>
       </fieldset>
       <div class="note blackBox">Read through the <b>global</b> OBS address only, so your viewers hear it. Very loud voices can distort.</div>
       <div id="cmDonations"></div>
     </div>
     <div class="pane" hidden data-pane="filters" id="cmFilters"></div>
+    <div class="pane" hidden data-pane="credits"><div id="crControls"></div></div>
   </div>
   </div>
   </div>
@@ -193,16 +208,37 @@
   </div>
 </section>
 <section class="page" id="soundbites" hidden>
-  <div class="head"><div><h1>4. Soundbites</h1></div></div>
-  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="add">Add a soundbite</a><a href="#" role="tab" data-tab="who">Who may use a soundbite</a><a href="#" role="tab" data-tab="spam">Spam protection</a></div>
+  <div class="head"><div><h1>4. Soundbites + Emojis</h1></div></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="add">Add a soundbite</a><a href="#" role="tab" data-tab="who">Who may use a soundbite</a><a href="#" role="tab" data-tab="spam">Spam protection</a><a href="#" role="tab" data-tab="emojis">Emojis</a></div>
   <div class="plainLines" id="sbWhy" hidden>Soundbites are not available with VoiceStudio. They only exist in SimpleVoice OBS, which this setup does not use now.</div>
   <div class="noVoice"></div>
+  <div class="pane emPane cmLayout" hidden data-pane="emojis">
+  <div class="cmLeft">
+    <div class="row-line emAddress"><label for="emUrl" style="margin:0">Emoji overlay address</label><input type="text" id="emUrl" readonly style="flex:1"><button class="small" id="emCopy" type="button">Copy</button></div>
+    <label class="inline"><input type="checkbox" id="emOn"> Show the emojis of the chat</label>
+    <label class="inline"><input type="checkbox" id="emGlobal"> Also on the global address (then do not also add the emoji address to the same scene)</label>
+    <div class="cmSwitches"><button class="small" id="emTest" type="button">Test</button><button class="small" id="emTestEvent" type="button">Test a rant burst</button><button class="small" id="emClear" type="button">Clear all</button>
+      <label class="inline">Preset <select id="emPreset"><option value="">choose...</option></select></label></div>
+    <div class="status" id="emStat"></div>
+    <div id="emPreview"></div>
+  </div>
+  <div class="cmRight"><div class="emSettings">
+    <div id="emControls"></div>
+    <details class="cmGroup" open><summary>Emote groups (their own behaviour)</summary><div id="emGroups"></div><button class="small" id="emAddGroup" type="button">Add group</button></details>
+    <details class="cmGroup"><summary>Your own pictures and GIFs</summary><div id="emOwn" class="emPics"></div><input type="file" id="emFile" accept="image/png,image/gif,image/webp,image/jpeg"></details>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Click <b>Save</b> after changes. In OBS add the address above as a Browser Source on top of your scene, width and height = your canvas. Emojis follow the chats the extension is reading.</div></div></details>
+  </div></div>
+  </div>
   <fieldset id="sbSet">
   <div class="pane" data-pane="add">
+    <div class="cols">
+    <div>
     <label for="chatUrl">Emote loader: stream or chat address (optional)</label>
     <div class="row-line"><input type="text" id="chatUrl" placeholder="https://rumble.com/chat/popup/...  or  https://www.youtube.com/watch?v=..." spellcheck="false"><button id="loadEmotes">Load emotes</button><button id="openEmotes" title="Opens the address in a new tab and reads the emotes from it. Use this when the site shows a security check or refuses.">Open in a tab</button></div>
     <details class="info"><summary>Info</summary><div class="lines"><div>Pick the emote, choose a sound and send it to SimpleVoice OBS, even when it runs on another computer.</div><div>Adding an emote that already is a soundbite replaces its sound.</div><div><b>Rumble and YouTube:</b> paste the <b>full address</b> of a stream (or of its chat popout) to list its emotes.</div><div><b>Rumble</b> shows the channel name and the subscriber-only emotes.</div><div><b>Twitch and Kick</b> give no emote list to a browser extension without a login, so type the emote name yourself below.</div><div>An emote that is for subscribers only gets the level <b>Subscribers and above</b> when it is added from this list. You can change the level under <b>Who may use a soundbite</b>.</div></div></details>
     <div class="status" id="emoteStatus"></div>
+    </div>
+    <div>
     <div id="emoteBox">
       <div id="emotePick" hidden>
         <p style="margin:8px 0 4px"><b>Channel:</b> <span id="emoteChannel"></span></p>
@@ -217,6 +253,8 @@
       <input type="file" id="sbFile" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.aac" data-secret>
       <div class="row-line" style="margin-top:8px"><label for="sbVol" style="margin:0">Volume</label><select id="sbVol" style="width:auto"><option value="0.5">Quiet</option><option value="1" selected>Normal</option><option value="1.5">Loud</option></select><button id="sbAdd" class="primary" data-secret>Add as soundbite</button></div>
             <div class="status" id="sbAddStatus"></div>
+    </div>
+    </div>
     </div>
   </div>
   <div class="pane" hidden data-pane="who">
@@ -241,6 +279,8 @@
     <div class="noVoice"></div>
     <fieldset class="needsVoice">
 
+    <div class="cols">
+    <div>
         <p class="engNow">Showing the setup for <b class="engName">VoiceStudio</b>. Each program keeps its own.</p>
     <label class="inline"><input type="checkbox" id="readAll"> Read every chat line aloud, not only commands</label>
     <details class="info"><summary>Info</summary><div class="lines"><div>Lines starting with <b>!</b> are still commands.</div><div>Needs relay 0.1.5 or newer (SimpleVoice OBS 1.1.0 or newer).</div><div>Chat lines are read with the voice settings below; commands keep their own voices.</div></div></details>
@@ -253,6 +293,8 @@
       <label class="inline"><input type="radio" name="allMode" value="perChatter"> A random voice per chatter, kept for this session (until the browser is closed or you reset it)</label>
     </div>
     <div id="allVoiceBox"><label>Fixed voice</label><div id="allVoicePicker"></div></div>
+    </div>
+    <div>
     <div id="allPoolBox">
       <label>Voices the randomizer may use</label>
       <div class="toolbar" style="margin-top:0"><button class="small" id="poolAll">Select all</button><button class="small" id="poolNone">Select none</button><button class="small" id="resetChatterVoices">Reset chatter voices</button></div>
@@ -268,17 +310,25 @@
       <label class="inline"><input type="checkbox" id="allSkipRepeatName"> Skip the name when the same chatter writes again right away</label>
     </div>
 
+    </div>
+    </div>
     </fieldset>
   </div>
   <div class="pane " hidden data-pane="skip">
     <div class="noVoice"></div>
     <fieldset class="needsVoice">
+    <div class="cols">
+    <div>
     <label class="inline"><input type="checkbox" id="allIgnoreLinks"> Skip lines with links, and lines that are only emotes or emoji</label>
     <label class="inline"><input type="checkbox" id="allIgnoreBang"> Skip lines starting with ! that are not one of your commands</label>
+    </div>
+    <div>
     <label for="ignoredNames">Ignored names (one per line, bots and so on)</label>
     <textarea id="ignoredNames" spellcheck="false"></textarea>
     <label for="blockedWords">Blocked words (one per line; a line containing one is not read)</label>
     <textarea id="blockedWords" spellcheck="false"></textarea>
+    </div>
+    </div>
     <div class="grid2">
       <div><label for="allCooldown">Cooldown per chatter (seconds)</label><input type="number" id="allCooldown" min="0" max="3600" step="1"></div>
       <div><label for="maxQueue">Max waiting chat lines</label><input type="number" id="maxQueue" min="1" max="100" step="1"><p class="note">When more are waiting, the oldest are dropped.</p></div>
@@ -289,6 +339,7 @@
 </section>
 <section class="page" id="behavior" hidden>
   <div class="head"><div><h1>6. Behavior</h1></div></div>
+  <div class="cols">
   <div class="pane " data-pane="all">
     <label class="inline"><input type="checkbox" id="enabled"> Extension enabled</label>
 
@@ -314,6 +365,7 @@
     <div class="toolbar"><button type="button" class="small" id="emAll">Select all</button><button type="button" class="small" id="emNone">Unselect all</button><button type="button" class="small" id="emForget">Forget selected</button></div>
     <div class="pool" id="emList"></div>
     <div class="status" id="emStatus"></div>
+  </div>
   </div>
 </section>
 <section class="page" id="updates" hidden>
@@ -390,9 +442,13 @@
   <p class="note" style="text-align:center;margin-top:28px">VoiceStudio+SimpleVoice OBS Connector is free and open source software (GPL-3.0-or-later). Free to use, share and modify. Inspired by Social Stream Ninja.</p>
 </main>
 </div>
+<script src="lib/emoji.js"></script>
 <script src="lib/chatmaker.js"></script>
 <script src="lib/shared.js"></script>
+<script src="lib/uikit.js"></script>
 <script src="chatmaker-ui.js"></script>
+<script src="credits-ui.js"></script>
+<script src="emoji-ui.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

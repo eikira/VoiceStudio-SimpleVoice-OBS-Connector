@@ -2,6 +2,20 @@
 
 Short overview of what changed. Versions before 0.0.5 were private test versions.
 
+## 0.5.0
+Adds the credits roll and the emoji overlay. Needs SimpleVoice OBS 1.3.0 or relay 0.3.0 for them and for the new OBS pages; speech works with older relays as before.
+
+- **New: credits roll** (tab *Credits* in *2. Chatmaker + Credits*): the names of everyone who took part, rants, gifts and subscribers on top, on an OBS address of its own that starts when its scene goes live. Colours and fonts per text part, 1 to 4 columns, several rounds or a set total time, a test roll with made-up names; at the end only the closing line stays.
+- **New: emoji overlay** (tab *Emojis* in *4. Soundbites + Emojis*): the chat's emojis and emotes on their own OBS address (optionally also on the global one), 16 movements, masks drawn on the preview, emote groups, own pictures, limits, combos and event bursts.
+- **New:** *Donations* tab: with an alert for the same donation, the voice speaks **after** (to begin with) or **before** it. SimpleVoice OBS only.
+- **Changed:** one look on every settings page, in two columns where a page splits naturally.
+- **Changed:** a Rumble rant or gift tells SimpleVoice OBS the name the chat shows, for its alerts.
+- **Fixed:** a Rumble message made only of emotes without a soundbite never reached the chat overlay.
+- **Fixed:** a chat line whose words or amount appear a moment late is waited for (up to 3 seconds) instead of being skipped.
+- **Fixed:** *1. OBS addresses*, Info: set the source to your full canvas size (the text wrongly said no size was needed).
+
+**Not verified:** a real live chat on every platform, the extension installed in Firefox, the Mozilla add-on page.
+
 ## 0.4.5
 Adds the chat overlay. Needs relay 0.2.5 or SimpleVoice OBS 1.2.5 (relay protocol 6) for it; speech works with older relays as before. Numbered 0.4.5 (0.4.2 rounded up).
 

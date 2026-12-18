@@ -324,7 +324,7 @@
       updateCheck: $('updateCheck').checked
     }, collectReadAll());
     cfg.chat = window.ChatmakerUI.collect();
-    if (dvPicker) cfg.chat.dv = { on: $('dvOn').checked, voice: dvPicker.get(), voiceName: dvPicker.getName(), vol: parseFloat($('dvVol').value) || 1 };
+    if (dvPicker) cfg.chat.dv = { on: $('dvOn').checked, voice: dvPicker.get(), voiceName: dvPicker.getName(), vol: parseFloat($('dvVol').value) || 1, order: $('dvOrder').value };
     cfg.profiles = {};
     S.ENGINES.forEach(function (e) { cfg.profiles[e] = e === cfg.engine ? S.profileOf(cfg) : profiles[e] || S.defaultProfile(); });
     return cfg;
@@ -768,6 +768,7 @@
     dv = dv || {};
     $('dvOn').checked = !!dv.on;
     $('dvVol').value = dv.vol || 1;
+    $('dvOrder').value = dv.order === 'before' ? 'before' : 'after';
     $('dvVolOut').textContent = $('dvVol').value + 'x';
     $('dvVoice').textContent = '';
     dvPicker = Picker({ value: dv.voice || '', fallbackName: dv.voiceName || '', placeholder: 'voice name / profile ID', blankLabel: '- choose a voice -', source: function () { return voices; } });
@@ -1404,10 +1405,11 @@
       // the Save bar belongs to the settings pages, not to the pairing page
       $('savebar').hidden = page.id === 'pairing';
       // the Chatmaker uses the whole window, with the Save bar under its settings
-      var maker = page.id === 'chatmaker';
-      document.body.classList.toggle('maker', maker);
+      // pages with a preview use the whole window: preview left, settings right with their own scrolling
+      var split = page.id === 'chatmaker' ? page.querySelector('.cmRight') : page.querySelector('[data-pane]:not([hidden]) > .cmRight');
+      document.body.classList.toggle('maker', !!split);
       var bar = $('savebar'), home = $('lockBox');
-      if (maker) page.querySelector('.cmRight').appendChild(bar); else if (bar.parentNode !== home) home.appendChild(bar);
+      if (split) split.appendChild(bar); else if (bar.parentNode !== home) home.appendChild(bar);
       window.scrollTo(0, 0);
     }
     function fromHash() {
@@ -1447,9 +1449,11 @@
   }
 
   $('version').textContent = chrome.runtime.getManifest().version;
+  window.CreditsUI.init({ relayUrl: relayUrlValue });
+  window.EmojiUI.init({ relayUrl: relayUrlValue, status: function (t, kind) { setStatus($('urlStatus'), t, kind); } });
   window.ChatmakerUI.init({ relayUrl: relayUrlValue, status: function (t, kind) { setStatus($('urlStatus'), t, kind); }, save: function () { return save(); }, saveStatus: function (t, kind) { setStatus($('saveStatus'), t, kind); } });
   $('dvVol').addEventListener('input', function () { $('dvVolOut').textContent = $('dvVol').value + 'x'; });
-  $('relayUrl').addEventListener('input', function () { refreshObsUrl(); window.ChatmakerUI.repaintAddress(); });
+  $('relayUrl').addEventListener('input', function () { refreshObsUrl(); window.ChatmakerUI.repaintAddress(); window.EmojiUI.repaintAddress(); window.CreditsUI.repaintAddress(); });
   $('relayUrl').addEventListener('change', function () { checkPairing(); });
   URL_WHICH.forEach(function (w) {
     var line = document.querySelector('.urlLine[data-which="' + w + '"]');
@@ -1523,7 +1527,7 @@
     chrome.storage.local.remove('structLog').then(function () { setStatus($('structLogStatus'), 'Structure log cleared.', 'muted'); });
   });
 
-  // ---- Debug timing (test build) ------------------------------------------------------------
+  // ---- Debug timing ------------------------------------------------------------
   chrome.storage.local.get('dbgOn').then(function (r) { $('dbgOn').checked = !!r.dbgOn; });
   $('dbgOn').addEventListener('change', function () {
     chrome.storage.local.set({ dbgOn: $('dbgOn').checked });

@@ -117,7 +117,7 @@ fieldset.needsVoice:disabled :disabled, #sbSet:disabled :disabled { opacity: 1; 
 
 /* settings page: left menu, one page per section, tabs inside a page */
 .layout { display: flex; align-items: flex-start; min-height: 100vh; }
-.layout > main { flex: 1; min-width: 0; margin: 0; max-width: 900px; padding: 28px 28px 80px; }
+.layout > main { flex: 1; min-width: 0; margin: 0; max-width: 1256px; padding: 28px 28px 80px; }
 nav.side { position: sticky; top: 0; align-self: flex-start; flex: 0 0 260px; height: 100vh; overflow: auto; background: var(--side); border-right: 1px solid var(--line); padding: 20px 12px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
 nav.side .brand { padding: 0 8px 14px; display: flex; flex-direction: column; }
 nav.side .brand b { font-size: 15px; }
@@ -225,11 +225,12 @@ select option, select optgroup { background: var(--card); color: var(--text); }
 .cmPlace { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cmPlace select { width: auto; }
 
-/* Chatmaker in a wide window: the page does not scroll; the settings column scrolls by itself */
-@media (min-width: 1000px) {
+/* Pages with a preview (Chatmaker, Credits, Emojis): preview left, settings right; the page does not scroll, the
+   settings column scrolls by itself. It squeezes with the window and only stacks in a really narrow one. */
+@media (min-width: 900px) {
   body.maker .layout > main { max-width: none; padding: 16px 20px 0; }
   body.maker .layout > main > p.note { display: none; }
-  body.maker .cmLayout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(370px, 30vw, 480px); gap: 16px; height: calc(100vh - 100px); min-height: 420px; }
+  body.maker .cmLayout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 34vw, 480px); gap: 16px; height: calc(100vh - 100px); min-height: 420px; }
   body.maker .cmLeft { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
   body.maker .cmLeft > * { flex: none; }
   body.maker .cmLeft .tabs { margin-bottom: 8px; }
@@ -243,3 +244,50 @@ select option, select optgroup { background: var(--card); color: var(--text); }
   body.maker .cmRow { grid-template-columns: minmax(110px, 40%) 1fr; }
   body.maker .cmCards { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 }
+
+/* ---- the Credits tab of the Chatmaker: its own preview and switches on the left ---- */
+.crLeft { display: none; }
+body.creditstab .crLeft { display: block; }
+body.creditstab .cmLeft > .cmTop, body.creditstab #cmPreview { display: none; }
+.crStage { position: relative; width: 100%; overflow: hidden; }
+.crStage iframe { color-scheme: light; background: transparent; position: absolute; left: 0; top: 0; width: 960px; height: 540px; border: 0; transform-origin: 0 0; }
+body.creditstab #savePreset, body:has(#chatmaker[hidden]) #savePreset, body:has(#chatmaker[hidden]) #saveAs { display: none; }
+
+/* ---- the Emojis tab of Soundbites + Emojis ---- */
+#soundbites:has([data-pane="emojis"]:not([hidden])) > #sbWhy, #soundbites:has([data-pane="emojis"]:not([hidden])) > .noVoice { display: none; }
+.emPane > * { margin-bottom: 8px; }
+.emStage { position: relative; width: 100%; overflow: hidden; }
+body.maker .emPane[hidden] { display: none; }
+body.maker #soundbites .emPane.cmLayout { height: calc(100vh - 150px); }
+.emSettings > * { margin-bottom: 8px; }
+.emPane .cmRow { grid-template-columns: minmax(110px, 40%) 1fr; }
+.emShape i { width: 11px; height: 11px; transform: translate(-50%, -50%); }
+.emShape i.h-nw { left: 0; top: 0; cursor: nwse-resize; } .emShape i.h-n { left: 50%; top: 0; cursor: ns-resize; }
+.emShape i.h-ne { left: 100%; top: 0; cursor: nesw-resize; } .emShape i.h-e { left: 100%; top: 50%; cursor: ew-resize; }
+.emShape i.h-se { left: 100%; top: 100%; cursor: nwse-resize; } .emShape i.h-s { left: 50%; top: 100%; cursor: ns-resize; }
+.emShape i.h-sw { left: 0; top: 100%; cursor: nesw-resize; } .emShape i.h-w { left: 0; top: 50%; cursor: ew-resize; }
+.emShape i { right: auto; bottom: auto; }
+.emStage iframe { color-scheme: light; background: transparent; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; }
+.emLayer { position: absolute; inset: 0; touch-action: none; }
+.emLayer.drawing { cursor: crosshair; }
+.emShape { position: absolute; border: 2px solid; cursor: move; box-sizing: border-box; }
+.emShape.block { border-color: #ff6b6b; background: rgba(255, 80, 80, .22); }
+.emShape.allow { border-color: #4ade80; background: rgba(74, 222, 128, .18); }
+.emShape.oval { border-radius: 50%; }
+.emShape.sel { border-width: 3px; border-style: dashed; }
+.emShape i { position: absolute; background: #fff; border: 1px solid #000; }
+.emLayer.drawing .emShape { pointer-events: none; }
+.emTools button.on { border-color: var(--accent); background: var(--accent); color: var(--bg); }
+.emGroup { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
+.emGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px 16px; }
+.emPics { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.emPic { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+.emPic img { height: 32px; }
+#crPreview { width: 70%; margin: 0 auto; }
+
+/* settings-only pages: two columns where a page splits naturally, one column in a narrower window */
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 0 28px; align-items: start; }
+.cols > * { min-width: 0; }
+.cols > .pane { margin-bottom: 14px; }
+/* a narrow window: the menu is a bit smaller so the preview keeps its room */
+@media (min-width: 900px) and (max-width: 1150px) { nav.side { flex-basis: 200px; font-size: 13px; } body.maker .layout > main { padding: 12px 12px 0; } }

@@ -3,7 +3,7 @@
  * Chrome runs it as a service worker and loads lib/shared.js here. Firefox runs it as an event page
  * and loads lib/shared.js first through the manifest (background.scripts).
  */
-if (typeof importScripts === 'function') importScripts('lib/chatmaker.js', 'lib/shared.js');
+if (typeof importScripts === 'function') importScripts('lib/emoji.js', 'lib/chatmaker.js', 'lib/shared.js');
 const S = self.VSShared;
 const VC = self.VSChat;
 
@@ -214,7 +214,9 @@ async function mayUse(cfg, mapping, msg) {
 const recentChat = new Map();
 function isDuplicate(msg) {
   const now = Date.now();
-  const key = [msg.platform, msg.user, msg.text, msg.don ? msg.don.kind + msg.don.text + msg.don.count : ''].join('|');
+  // emote pictures count too: two messages with the same words and different emotes are two messages
+  const pics = ((msg.rich && Array.isArray(msg.rich.p) && msg.rich.p) || []).map((p) => (p && p.u) || '').join(' ');
+  const key = [msg.platform, msg.user, msg.text, msg.don ? msg.don.kind + msg.don.text + msg.don.count : '', pics].join('|');
   recentChat.forEach((t, k) => { if (now - t > 3000) recentChat.delete(k); });
   if (recentChat.has(key)) return true;
   recentChat.set(key, now);
@@ -303,7 +305,7 @@ function limitClips(text) {
   return run;
 }
 
-// ---- Debug timing (test build) --------------------------------------------------------------
+// ---- Debug timing --------------------------------------------------------------
 // When it is switched on in the settings, every chat message with an emote or a command gets a list of
 // times (milliseconds on this computer's clock) for each step, saved in the browser. The settings page
 // puts them together with the relay's and the OBS page's times, so a delay can be pinned to one step.
@@ -336,7 +338,7 @@ async function dbgSave(D) {
 }
 
 // ---- Chat overlay (Settings > Chatmaker): every chat line, not only commands, goes to the chat page in OBS ----------
-// The chat page listens to its own ID (cfg.chat.id) on the relay's event stream and only draws. The relay passes on just
+// The chat page listens to its own ID (cfg.chat.id) by asking the relay (lib/link.js) and only draws. The relay passes on just
 // text, voice, model, user, platform, command and kind, so how the line looks (colour, avatar, badges, emote pictures)
 // travels packed inside the text (lib/chatmaker.js packLine). A voice is required by the relay; "-" is not read by
 // anything, because no speech page listens to this ID. Lines are sent in order, one at a time, without holding up speech.
@@ -436,6 +438,12 @@ async function speakDonation(cfg, msg, D) {
   delete payload.kind;
   delete payload.maxQueue;
   payload.gain = cfg.chat.dv.vol;
+  // SimpleVoice OBS: the voice and the alert of the same donation take turns (the test line speaks at once)
+  if (S.isSimpleVoice(cfg) && String(msg.lid || '').indexOf('test-') !== 0) {
+    const kind = { rant: 'tip', superchat: 'tip', sticker: 'tip', bits: 'tip', gifted: 'gift', sub: 'sub', raid: 'raid' }[msg.don.kind];
+    const amount = kind === 'tip' ? msg.don.amount : kind === 'gift' ? (msg.don.count || 1) : 0;
+    if (kind) payload.turn = { kind, name: String(msg.user || '').slice(0, 60), amount: amount || 0, order: cfg.chat.dv.order === 'before' ? 'before' : 'after' };
+  }
   await postToRelay(cfg, payload, D);
 }
 
@@ -481,6 +489,8 @@ async function chatTest(donation) {
 try {
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area !== 'local' || !ch.config) return;
+    getConfig().then((cfg) => { if (cfg.chat && cfg.chat.em && cfg.chat.em.id && cfg.enabled) relayReady(cfg).then((ok) => ok && pushEmojiLook(cfg)).catch(() => {}); }).catch(() => {});
+    getConfig().then((cfg) => { if (creditsOn(cfg)) relayReady(cfg).then((ok) => ok && pushCreditsLook(cfg)).catch(() => {}); }).catch(() => {});
     getConfig().then((cfg) => { if (cfg.chat && cfg.chat.on && cfg.chat.id && cfg.enabled) return relayReady(cfg).then((ok) => ok && gate.protocol >= S.RELAY_CHAT_PROTOCOL && pushChatStyle(cfg)); }).catch(() => {});
   });
 } catch (e) { /* tests without it */ }
@@ -501,6 +511,135 @@ function structLogSave(msg) {
 }
 
 // What the background script has seen since it started (for "Copy log" when the log is empty).
+// The Rumble alert of SimpleVoice OBS is triggered by the Live Stream API, but shows the name seen in the chat (a rant
+// can be posted under a channel name). The chat is quicker than the API, so the relay is told what was seen.
+async function noteChatName(cfg, msg) {
+  const secret = await getSecret();
+  if (!secret) return;
+  const gift = msg.don.kind === 'gifted';
+  const body = { kind: gift ? 'gift' : 'tip', name: String(msg.user || '').slice(0, 60), text: gift ? '' : String(msg.text || '').slice(0, 200), amount: gift ? (msg.don.count || 1) : msg.don.amount };
+  if (!body.name || !(body.amount > 0)) return;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3000);
+  try {
+    await S.relayFetch(secret, S.trimUrl(cfg.relayUrl) + '/v1/alerts/chatname', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal });
+  } catch (e) { /* the relay is not reachable: the alert then shows the name the API gives */ } finally { clearTimeout(timer); }
+}
+
+// ---- emoji overlay: which emojis were written, and by what kind of viewer; the page decides what to do with them ------
+const EM = self.VSEmoji;
+let emojiQueue = [], emojiTimer = 0, emojiSent = '';
+function emojiOn(cfg) { return !!(cfg.enabled && cfg.chat && cfg.chat.em && cfg.chat.em.on && cfg.chat.em.id); }
+// One chat line -> what the emoji page needs of it, or null when there is nothing for it.
+function emojiItem(msg) {
+  const rich = msg.rich || {}, parts = Array.isArray(rich.p) && rich.p.length ? rich.p : [String(msg.text || '')];
+  const emotes = [], words = [];
+  let text = '';
+  for (const p of parts) {
+    if (typeof p === 'string') { text += p + ' '; EM.emojisIn(p).forEach((c) => emotes.push({ c })); (p.match(/:[^:\s]{1,24}:/g) || []).forEach((w) => words.push(w.slice(1, -1))); }
+    else if (p && p.u) emotes.push({ u: String(p.u), n: String(p.a || '').replace(/^:|:$/g, '').slice(0, 40) });
+  }
+  const labels = Array.isArray(rich.b) && rich.b.length ? rich.b.map((b) => VC.badgeType(b && b.l, b && b.u)) : (msg.badges || []).map((b) => VC.badgeType(String(b)));
+  const don = msg.don;
+  const kind = !don ? '' : ['rant', 'superchat', 'sticker', 'bits'].indexOf(don.kind) !== -1 ? 'tip' : don.kind === 'gifted' ? 'gift' : don.kind === 'sub' ? 'sub' : '';
+  const first = text.trim().split(/\s+/)[0] || '';
+  const cmd = first.charAt(0) === '!' ? first.slice(0, 20) : '';
+  if (!emotes.length && !words.length && !cmd && !kind) return null;
+  return { platform: msg.platform, user: String(msg.user || '').slice(0, 60), roles: labels.filter((x) => x !== 'other'), kind, cmd, words: words.slice(0, 20), emotes: emotes.slice(0, 40) };
+}
+function noteEmoji(cfg, msg) {
+  if (!emojiOn(cfg)) return;
+  const item = emojiItem(msg);
+  if (!item) return;
+  emojiQueue.push(item);
+  if (emojiQueue.length > 100) emojiQueue.shift();
+  if (!emojiTimer) emojiTimer = setTimeout(flushEmoji, 150); // quick: emojis should follow the chat at once
+}
+// The look goes to the emoji address, and to the global address when that switch is on (else it is taken off there).
+async function pushEmojiLook(cfg) {
+  const em = cfg.chat.em, sig = [S.trimUrl(cfg.relayUrl), em.id, em.global ? cfg.overlayId : '-', JSON.stringify(em.s)].join('|');
+  if (sig === emojiSent) return { ok: true };
+  const calls = [{ id: em.id, style: em.s }];
+  if (cfg.overlayId) calls.push({ id: cfg.overlayId, style: em.global && em.on ? em.s : null });
+  for (const body of calls) {
+    const out = await creditsCall(cfg, '/v1/emoji/look', body);
+    if (!out.ok) return out;
+  }
+  emojiSent = sig;
+  return { ok: true };
+}
+async function flushEmoji() {
+  emojiTimer = 0;
+  const cfg = await getConfig();
+  if (!emojiOn(cfg) || !emojiQueue.length || !(await relayReady(cfg))) return;
+  const items = emojiQueue.splice(0, 60);
+  await pushEmojiLook(cfg);
+  await creditsCall(cfg, '/v1/emoji/add', { items }); // emojis that could not be sent are not shown later
+  if (emojiQueue.length && !emojiTimer) emojiTimer = setTimeout(flushEmoji, 150);
+}
+// "Test" and "Clear all" of the settings page.
+async function emojiOrder(action, items) {
+  const cfg = await getConfig();
+  if (!cfg.chat || !cfg.chat.em || !cfg.chat.em.id) return { ok: false, error: 'Click Save first.' };
+  if (!(await relayReady(cfg))) return { ok: false, error: 'The relay is not ready (see the pairing page).' };
+  const look = await pushEmojiLook(cfg);
+  if (!look.ok) return look;
+  return creditsCall(cfg, '/v1/emoji/do', { action, items });
+}
+
+// ---- credits roll: the relay keeps the list; here the chat lines are turned into entries and sent in bunches ------------
+let creditsQueue = [], creditsTimer = 0, creditsSent = '';
+function creditsOn(cfg) { return !!(cfg.enabled && cfg.chat && cfg.chat.cr && cfg.chat.cr.on && cfg.chat.cr.id); }
+function noteCredit(cfg, msg) {
+  if (!creditsOn(cfg)) return;
+  const don = msg.don, kind = !don ? 'chat' : ['rant', 'superchat', 'sticker', 'bits'].indexOf(don.kind) !== -1 ? 'tip' : don.kind === 'gifted' ? 'gift' : don.kind === 'sub' ? 'sub' : '';
+  if (!kind || !msg.user) return; // a raid is not somebody taking part in the chat
+  creditsQueue.push({ platform: msg.platform, name: String(msg.user).slice(0, 60), kind, amount: kind === 'tip' ? don.amount : kind === 'gift' ? (don.count || 1) : 0, chatted: kind === 'chat' || kind === 'tip' });
+  if (creditsQueue.length > 500) creditsQueue.shift();
+  if (!creditsTimer) creditsTimer = setTimeout(flushCredits, 2000);
+}
+// A signed call to the credits part of the relay.
+async function creditsCall(cfg, path, body) {
+  const secret = await getSecret();
+  if (!secret) return { ok: false, error: 'Paste the pairing secret first.' };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const res = await S.relayFetch(secret, S.trimUrl(cfg.relayUrl) + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: ctrl.signal });
+    if (res.status === 404) return { ok: false, error: 'The relay is too old for this: update the relay.' };
+    if (res.status === 413) return { ok: false, error: 'Too large for the relay: use smaller pictures.' };
+    const data = await res.json().catch(() => ({}));
+    return res.ok && data.ok ? data : { ok: false, error: 'Relay answered ' + res.status };
+  } catch (e) { return { ok: false, error: 'The relay is not reachable.' }; } finally { clearTimeout(timer); }
+}
+// Tells the relay the look and the hours (once per change).
+async function pushCreditsLook(cfg) {
+  const cr = cfg.chat.cr, sig = [S.trimUrl(cfg.relayUrl), cr.id, cr.hours, JSON.stringify(cr.s)].join('|');
+  if (sig === creditsSent) return { ok: true };
+  const out = await creditsCall(cfg, '/v1/credits/look', { id: cr.id, style: cr.s, hours: cr.hours });
+  if (out.ok) creditsSent = sig;
+  return out;
+}
+async function flushCredits() {
+  creditsTimer = 0;
+  const cfg = await getConfig();
+  if (!creditsOn(cfg) || !creditsQueue.length || !(await relayReady(cfg))) return;
+  const entries = creditsQueue.splice(0, 200);
+  await pushCreditsLook(cfg);
+  const out = await creditsCall(cfg, '/v1/credits/add', { entries });
+  if (!out.ok) creditsQueue = entries.concat(creditsQueue).slice(-500); // kept for the next line
+  else if (creditsQueue.length) creditsTimer = setTimeout(flushCredits, 500);
+}
+// "Test roll" and "Reset list" of the settings page.
+async function creditsOrder(action) {
+  const cfg = await getConfig();
+  if (!cfg.chat || !cfg.chat.cr || !cfg.chat.cr.id) return { ok: false, error: 'Click Save first.' };
+  if (!(await relayReady(cfg))) return { ok: false, error: 'The relay is not ready (see the pairing page).' };
+  const look = await pushCreditsLook(cfg);
+  if (!look.ok) return look;
+  return creditsCall(cfg, '/v1/credits/' + action, {});
+}
+
 const dbgStat = { since: SW_START, seen: 0, matched: 0, lastAt: 0 };
 
 async function handleChat(msg) {
@@ -523,7 +662,10 @@ async function handleChatInner(msg, D) {
   if (!cfg.enabled || !cfg.overlayId) return dbgEnd(D, 'dropped: extension off');
   if (S.isIgnoredName(cfg, msg.user)) return dbgEnd(D, 'dropped: ignored name'); // completely ignored: not read, not shown, no beep
   if (msg.don) msg = Object.assign({}, msg, { don: cleanDonation(msg.don) });
+  noteCredit(cfg, msg);
+  noteEmoji(cfg, msg);
   forwardChat(cfg, msg); // the chat overlay shows every other line; what is read aloud is decided below
+  if (msg.don && msg.platform === 'rumble' && (msg.don.kind === 'rant' || msg.don.kind === 'gifted') && S.isSimpleVoice(cfg)) noteChatName(cfg, msg).catch(() => {});
   if (msg.don) {
     // With the donation voice on, it reads every donation (also one that holds a command). Without it, the words
     // of a rant, Super Chat or cheer are treated like any chat line; notices (subs, gifts, raids) are not read.
@@ -783,6 +925,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'voicestate') {
     getConfig().then((cfg) => relayReady(cfg).then((ok) => ok && voiceReady(cfg, true))).then((voice) => sendResponse({ voice: !!voice }), () => sendResponse({ voice: false }));
+    return true;
+  }
+  if (msg.type === 'emoji') {
+    emojiOrder(msg.action === 'clear' ? 'clear' : 'test', msg.items || []).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'credits') {
+    creditsOrder(['reset', 'test', 'stoptest'].indexOf(msg.action) !== -1 ? msg.action : 'roll').then(sendResponse, () => sendResponse({ ok: false }));
     return true;
   }
   if (msg.type === 'obsurls') {

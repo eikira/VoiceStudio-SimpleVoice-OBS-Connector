@@ -9,6 +9,7 @@
   'use strict';
   var GRACE_MS = 3000;      // on first attach, ignore the chat history that loads right after
   var SETTLE_MS = 150;      // let the page finish rendering the message
+  var LATE_MS = 250, LATE_TRIES = 12; // a row that is not complete yet is looked at again, for up to 3 seconds
   var DUPLICATE_MS = 3000;  // some chat add-ons render a message twice
   var HEARTBEAT_MS = 20000; // how often the status is reported (kept rare: each report wakes the extension)
   var POLL_MS = 1000;       // how often we check that we are attached to the live chat list
@@ -49,6 +50,8 @@
       // chatOn: the chat overlay (Settings > Chatmaker) is switched on, so every line leaves the page with how it looks.
       var forwardAll = false;
       var chatOn = false;
+      var creditsOn = false;  // the credits roll collects everyone who takes part
+      var emojisOn = false;   // the emoji overlay needs the emotes of every line
       var donVoice = false;   // donations are read aloud: their rows leave the page even when nothing else does
       var delOn = false;      // removed messages are reported, so the chat overlay can remove them too
       var rowLine = new WeakMap(), reportedGone = new WeakSet(), lineNo = 0, goneObserver = null;
@@ -57,6 +60,8 @@
         delOn = !!(c && c.enabled !== false && c.chat && c.chat.on && c.chat.removeDeleted !== false);
         forwardAll = !!(c && c.readAll && c.enabled !== false);
         chatOn = !!(c && c.enabled !== false && c.chat && c.chat.on && c.chat.id);
+        creditsOn = !!(c && c.enabled !== false && c.chat && c.chat.cr && c.chat.cr.on && c.chat.cr.id);
+        emojisOn = !!(c && c.enabled !== false && c.chat && c.chat.em && c.chat.em.on && c.chat.em.id);
       }
       try {
         chrome.storage.local.get('config', function (r) { setFlags(r && r.config); });
@@ -247,7 +252,17 @@
         safeSend({ type: 'chatstatus', platform: opts.platform, listening: !!(bound && bound.isConnected), seen: seenCount, last: lastCommand });
       }
 
-      function sigOf(info) { return info ? (info.id || '') + '|' + (info.user || '') + '|' + (info.text || '') + '|' + donKey(info) : ''; }
+      function sigOf(info) { return info ? (info.id || '') + '|' + (info.user || '') + '|' + (info.text || '') + '|' + donKey(info) + '|' + (info.pics || '') : ''; }
+      // The row as the platform script reads it, plus the addresses of the pictures in the message. A message made only
+      // of emotes has no words (Rumble names an emote only when it has a sound clip), but its pictures are its content.
+      function read(el) {
+        var info = opts.extract(el);
+        var body = info && opts.rich ? pick(el, opts.rich.body) : null;
+        if (body) info.pics = partsOf(body, []).filter(function (p) { return p.u; }).map(function (p) { return p.u; }).join(' ');
+        return info;
+      }
+      // Is there anything to send on? Pictures count while the chat overlay, the emoji overlay or the credits roll is on.
+      function hasContent(info) { return !!(info.text || info.don || (info.pics && (chatOn || emojisOn || creditsOn))); }
       function donKey(info) { return info.don ? info.don.kind + ' ' + (info.don.text || '') + ' ' + (info.don.count || '') : ''; }
       function isGone(el) { try { return !!(opts.deleted && opts.deleted(el)); } catch (e) { return false; } }
       // A moderator removed a message: the page marks the row. Only rows that were sent on are reported, once.
@@ -263,21 +278,30 @@
         if (dead || pending.has(el)) return;
         pending.add(el);
         var seenAt = Date.now(); // for "Debug timing" in the settings
-        setTimeout(function () {
-          pending.delete(el);
+        var tries = 0;
+        // a row can appear a moment before its words or its amount: it is read as soon as they are there
+        function unfinished(info) {
+          return !info || !hasContent(info) || !!(info.don && info.don.kind === 'rant' && !info.don.text) || !!(info.don && !info.user);
+        }
+        setTimeout(function attempt() {
+          if (dead) return;
           var info;
-          try { info = opts.extract(el); } catch (e) { info = null; }
+          try { info = read(el); } catch (e) { info = null; }
+          if (unfinished(info) && ++tries <= LATE_TRIES && el.isConnected !== false && !isGone(el)) { setTimeout(attempt, LATE_MS); return; }
+          pending.delete(el);
           try { structRow(el); } catch (e) { /* only a description of the page */ }
-          if (!info || (!info.text && !info.don) || isGone(el)) return;
+          if (!info || !hasContent(info) || isGone(el)) return;
           var sig = sigOf(info);
           if (elSig.get(el) === sig) return;
           elSig.set(el, sig);
           seenCount++;
           var text = String(info.text || '').replace(/[\u200b-\u200d\ufeff]/g, '').trim();
           var isBang = text.charAt(0) === '!';
-          if (!isBang && !forwardAll && !chatOn && !(info.don && donVoice) && !hasEmote(text)) return;
+          // a Rumble rant or gift always goes on: SimpleVoice's alert takes the name seen here
+          var forAlert = opts.platform === 'rumble' && !!info.don && (info.don.kind === 'rant' || info.don.kind === 'gifted');
+          if (!isBang && !forwardAll && !chatOn && !creditsOn && !emojisOn && !(info.don && donVoice) && !forAlert && !hasEmote(text)) return;
           var rich = null;
-          if (chatOn && opts.rich) { try { rich = richOf(el); } catch (e) { rich = null; } }
+          if ((chatOn || emojisOn) && opts.rich) { try { rich = richOf(el); } catch (e) { rich = null; } }
           var firstOfKind = false;
           if (isBang) {
             firstOfKind = lastCommand !== text.slice(0, 40);
@@ -288,7 +312,7 @@
             seenIds.push(info.id);
             if (seenIds.length > 500) seenIds.shift();
           }
-          var key = (info.user || '') + '|' + text + '|' + donKey(info);
+          var key = (info.user || '') + '|' + text + '|' + donKey(info) + '|' + (info.pics || '');
           var now = Date.now();
           if (recent[key] && now - recent[key] < DUPLICATE_MS) return;
           recent[key] = now;
@@ -309,7 +333,7 @@
       function markExisting(root) {
         var existing = root.querySelectorAll(opts.messageSelector);
         for (var i = 0; i < existing.length; i++) {
-          try { elSig.set(existing[i], sigOf(opts.extract(existing[i]))); } catch (e) { /* ignore */ }
+          try { elSig.set(existing[i], sigOf(read(existing[i]))); } catch (e) { /* ignore */ }
         }
       }
 

@@ -253,3 +253,34 @@ test('presets: 48, in six groups, each preset in exactly one group, all valid', 
     assert.deepStrictEqual(V.sanitizeStyle(s), s, p.id + ' is not stable under sanitizeStyle');
   });
 });
+
+test('credits: settings are cleaned; rants and gifts biggest first, names to leave out, each group once', () => {
+  const chat = V.sanitizeChat({ cr: { on: true, id: 'creditsabcdefgh123', hours: 99, s: { size: 999, color: 'red', hRants: 'Heroes' } } });
+  assert.strictEqual(chat.cr.hours, 6);
+  assert.strictEqual(chat.cr.s.size, 120);
+  assert.strictEqual(chat.cr.s.color, '#ffffff');
+  assert.strictEqual(V.creditsUrl(chat, 'http://127.0.0.1:8787/'), 'http://127.0.0.1:8787/credits/credits.html?id=creditsabcdefgh123');
+  const people = [{ name: 'A', rant: 2, chat: true }, { name: 'B', rant: 20, gifts: 1 }, { name: 'nightbot', chat: true }, { name: 'C', gifts: 5, sub: true }, { name: 'D', follow: true, chat: true }];
+  const g = V.creditGroups(chat.cr.s, people);
+  assert.deepStrictEqual(g.map((x) => x.key), ['rants', 'gifts', 'subs', 'follows', 'chat']);
+  assert.strictEqual(g[0].head, 'Heroes');
+  assert.deepStrictEqual(g[0].list.map((p) => p.name + p.note), ['B$20', 'A$2']);
+  assert.deepStrictEqual(g[1].list.map((p) => p.name), ['C', 'B']);
+  assert.deepStrictEqual(g[4].list.map((p) => p.name), ['A', 'D']);
+  assert.deepStrictEqual(V.creditGroups(Object.assign({}, chat.cr.s, { showRants: false, showAmounts: false }), people)[0].list[0], { name: 'C', note: '' });
+});
+
+test('credits: 3 rounds by default, a total time in hh:mm:ss, own colors and fonts, at most 4 columns', () => {
+  const s = V.sanitizeCredits({ columns: 9, time: '00:03:00', titleFont: 'Impact', headFont: 'x;{}', titleColor: '#ff0000' });
+  assert.strictEqual(s.loops, 3);
+  assert.strictEqual(s.columns, 4);
+  assert.strictEqual(s.titleFont, 'Impact');
+  assert.strictEqual(s.headFont, '');
+  assert.strictEqual(s.titleColor, '#ff0000');
+  assert.strictEqual(V.timeSeconds(s.time), 180);
+  assert.strictEqual(V.timeSeconds('01:02:03'), 3723);
+  assert.strictEqual(V.timeSeconds('90'), 90);
+  assert.strictEqual(V.timeSeconds(''), 0);
+  assert.strictEqual(V.timeSeconds('1:2:3:4'), 0);
+  assert.strictEqual(V.sanitizeCredits({ time: '<b>' }).time, '');
+});

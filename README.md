@@ -47,6 +47,27 @@ One row of five address buttons: **global**, Rumble, YouTube, Twitch, Kick. A cl
 
 The relay and SimpleVoice OBS are separate: the standalone relay serves VoiceStudio only, SimpleVoice OBS has its own relay, and both use port 8787, so only one runs at a time. The relay finds VoiceStudio itself (default `http://127.0.0.1:3900`, set on the relay). A relay on another computer: paste its pairing code (it sets the address) and allow the browser's permission question.
 
+## Emoji overlay
+
+**4. Soundbites + Emojis -> Emojis.** The emojis written in chat (normal ones and the platforms' emotes) show on your stream. Tick *Show the emojis of the chat*, click **Save**, and add the **Emoji overlay address** (at the top of the tab, also in 1. OBS addresses) as a Browser Source on top of your scene, width and height = your canvas. *Also on the global address* shows them there instead; do not use both on one scene.
+
+- **Movement** (16): float, rain, fly in four directions, bounce, drop and pile up, gather on a side or corner, burst, fountain, swirl, orbit, zigzag, drift, pop. **Look:** size (fixed, random, growing with repeats), spin, wobble, pulse, fade, trail, shadow, border and glow. Presets: Floating, Confetti, Snow, Bouncing balls, Pile-up.
+- **Areas:** draw keep-out or allowed boxes and ovals on the preview (move them, resize them at any corner or side) and save them as masks; bounce off them, pass behind or fade out; whole page or one half. `&mask=NAME` on a copy of the address uses another mask on another scene.
+- **Who and how many:** who may (everyone, subscribers, mods, rant senders), allow and block lists, a chat command (`!burst`), limits per message, per viewer, on screen, a cooldown, combos.
+- **Events:** follows (with a platform connected in SimpleVoice OBS), subscriptions, rants and gifted subs set off a burst.
+- **Emote groups:** chosen emojis or emotes behave their own way (movement, size, speed, time, spin, glow, mask, who may). The group higher in the list wins.
+- **Own pictures and GIFs:** up to 12, at most 60 KB each, written in chat as `:name:`.
+
+Needs SimpleVoice OBS 1.3.0 or the relay 0.3.0. Not tried in OBS or with a live chat.
+
+## Credits roll
+
+The **Credits** tab of *2. Chatmaker + Credits* rolls the names of everyone who took part, on a scene of your own. Tick *Collect names for the credits*, click **Save**, and add the **Credits roll** address (1. OBS addresses) as a Browser Source on your credits scene, width and height = your canvas. The roll starts from the top every time you switch to that scene; no OBS plugin is needed.
+
+Order: rants and Super Chats (biggest first), gifted subs (most first), new subscribers, new followers, then everyone who chatted; a person appears once in each group they belong to. You can switch groups off, rename headings, and set title, closing line, names to leave out, sizes, 1 to 4 columns for the chatters, colours (title and closing line have their own), a font for every text part, outline and background. The roll runs 3 times unless you choose otherwise; a total time (hh:mm:ss) for all rounds replaces the speed. The closing line stays on screen after the last round. The list empties 6 hours after the last chat message (1 to 24, your choice) or with **Reset list**; **Test roll** shows made-up names in OBS without touching your list (**Stop test** ends it); **Roll my list** rolls the collected names at once. Names are collected only while the extension reads the chats. Followers need a platform connected in SimpleVoice OBS. People who only watched cannot be listed. Needs SimpleVoice OBS 1.3.0 or the relay 0.3.0.
+
+**Names sent to SimpleVoice OBS:** for its Rumble rant and gift alerts, the extension tells SimpleVoice OBS the name, message and amount (or number of gifts) it saw in the chat, so the alert shows the name as the chat does (for example a channel name).
+
 ## Chatmaker: the chat on stream
 
 **2. Chatmaker** shows the chat of all four sites in OBS. Tick *Show chat lines in the chat overlay*, click **Save**, then add one of the **Chat** addresses from section 1 as its own Browser Source (size of your canvas). The relay must be 0.2.5 or SimpleVoice OBS 1.2.5 or newer (relay protocol 6).
@@ -56,6 +77,7 @@ The relay and SimpleVoice OBS are separate: the standalone relay serves VoiceStu
 - **No voice program:** with the standalone relay running but no VoiceStudio behind it, everything that needs a voice is gray until VoiceStudio answers, and nothing is sent to be spoken. A box above the gray settings says why and suggests SimpleVoice OBS. With SimpleVoice OBS's engine set to **None**, the voice and soundbite settings are gray the same way. The chat overlay works without a voice.
 - **Presets:** **Save preset as…** (next to Save) keeps the look under a name of your own. The built-in presets are never changed, and it asks before replacing one of yours. A preset changes your notification sound only if you saved it with sound.
 - **Donations** are pinned against the chat and look like every other message: same lines, same order, same *Look* settings. Only the colour of the box says how much it was. Per amount range you set: from which amount, the box colour (one solid colour), its opacity, a glow around it (the same colour, brighter, or none), how long it stays pinned and whether its sender *May post links*. When the pin ends, the donation joins the chat and stays or leaves like any message (*Motion -> Remove after*). Pins take at most half the height of the source; a long one is shortened with "…". The **amount** is its own item under *Lines* ("for $5"; *Show the type name* on the *Donations* tab makes it "Rant for $5" or "Super Chat for $5").
+- **Voice and alert (SimpleVoice OBS):** when an alert plays for the same donation, the voice speaks after it or before it (your choice), never over it. Without an alert within 20 seconds it speaks on its own. The test line always speaks at once.
 - **Donation voice:** *Donations* tab, *Always read donations with this voice*. It is read through the **global** address, so viewers hear it. The voice says amounts in English words ("nineteen dollars and ninety nine cents"), because voices stumble over "$19.99"; the overlay shows the figures. Numbers inside a viewer's message are read as typed.
 - **Beeps are only for you:** in OBS tick *Control audio via OBS* on the chat source and set *Audio Monitoring* to **Monitor Only**. The chat shown on the global address never beeps.
 - **Chat controls (pin, unpin, delete):** copy the **Chat controls** address from section 1 into OBS under *Docks -> Custom Browser Docks*, or open it in a browser tab, on any PC in the relay's own network (also the one that runs it). The address holds a **control key**; **New key** (next to it) replaces it and the old address stops working. Copy the address again after **New ID** or **New key**, and click Save first. It lists the chat lines that arrive while it is open. A message you pin stays until you unpin it, then it is back in the chat. Delete removes it from your overlay only, not from the platform. Viewers never see the controls.
