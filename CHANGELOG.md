@@ -2,6 +2,20 @@
 
 Short overview of what changed. Versions before 0.0.5 were private test versions.
 
+## 0.5.3
+- **Changed back:** the settings pages scroll as in 0.5.1. Version 0.5.2 had moved them into a fixed frame; the pages with a preview are unchanged.
+
+## 0.5.2
+- **Fixed:** the update check could be blocked by the browser (CORS); the extension now has permission for `api.github.com`.
+- **Fixed:** the settings pages stay on the screen; the menu and the Save bar stay, and only a page that does not fit scrolls between them.
+
+## 0.5.1
+Adds the report of Rumble raids. Needs SimpleVoice OBS 1.3.1 for the raid alert.
+
+- **New:** a raid in the Rumble chat is passed to SimpleVoice OBS, which shows its Raid alert. With the donation voice on, voice and alert take turns as for gifts. Names on your ignore list are dropped here too.
+
+**Not verified:** a real raid on Rumble.
+
 ## 0.5.0
 Adds the credits roll and the emoji overlay. Needs SimpleVoice OBS 1.3.0 or relay 0.3.0 for them and for the new OBS pages; speech works with older relays as before.
 

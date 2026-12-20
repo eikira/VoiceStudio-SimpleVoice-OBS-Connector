@@ -297,8 +297,8 @@
           seenCount++;
           var text = String(info.text || '').replace(/[\u200b-\u200d\ufeff]/g, '').trim();
           var isBang = text.charAt(0) === '!';
-          // a Rumble rant or gift always goes on: SimpleVoice's alert takes the name seen here
-          var forAlert = opts.platform === 'rumble' && !!info.don && (info.don.kind === 'rant' || info.don.kind === 'gifted');
+          // a Rumble rant, gift or raid always goes on: SimpleVoice's alerts need what is seen here
+          var forAlert = opts.platform === 'rumble' && !!info.don && (info.don.kind === 'rant' || info.don.kind === 'gifted' || info.don.kind === 'raid');
           if (!isBang && !forwardAll && !chatOn && !creditsOn && !emojisOn && !(info.don && donVoice) && !forAlert && !hasEmote(text)) return;
           var rich = null;
           if ((chatOn || emojisOn) && opts.rich) { try { rich = richOf(el); } catch (e) { rich = null; } }

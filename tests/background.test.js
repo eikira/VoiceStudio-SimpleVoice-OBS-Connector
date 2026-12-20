@@ -650,3 +650,20 @@ test('emote-only messages: each one reaches the chat overlay, also two different
   assert.ok(lines[0].text.includes('one.png') && lines[1].text.includes('two.png'));
   assert.strictEqual(h.posts.length, 2, 'nothing is spoken');
 });
+
+test('rumble raid: SimpleVoice gets the event, after the donation voice; VoiceStudio does not', async () => {
+  const run = async (patch) => {
+    const h = make(patch, { info: { protocol: 6 } });
+    h.listener({ type: 'chat', platform: 'rumble', user: 'Raider', text: '', badges: [], id: 'r1', don: { kind: 'raid' } }, { id: 'x' }, () => {});
+    await new Promise((r) => setTimeout(r, 80));
+    return h.calls.filter((c) => c.url.includes('/v1/alerts/event') || c.url.includes('/send'));
+  };
+  const dv = { chat: { on: false, id: 'chatabcdefghijklmnopq1', dv: { on: true, voice: 'money', order: 'before' } } };
+  const both = await run(dv);
+  assert.strictEqual(both.length, 2);
+  assert.ok(both[0].url.includes('/send') && both[1].url.endsWith('/v1/alerts/event'));
+  const ev = JSON.parse(both[1].body);
+  assert.strictEqual(ev.kind, 'raid'); assert.strictEqual(ev.name, 'Raider'); assert.ok(ev.id.startsWith('rumble-raid-Raider-'));
+  assert.strictEqual((await run({})).filter((c) => c.url.includes('/v1/alerts/event')).length, 1, 'also without the donation voice');
+  assert.strictEqual((await run({ engine: 'voicestudio' })).length, 0);
+});

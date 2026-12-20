@@ -642,6 +642,20 @@ async function creditsOrder(action) {
 
 const dbgStat = { since: SW_START, seen: 0, matched: 0, lastAt: 0 };
 
+// A raid on Rumble is only shown in its chat (the Live Stream API has none), so SimpleVoice OBS learns of it here.
+async function noteRaid(cfg, msg) {
+  const secret = await getSecret();
+  const name = String(msg.user || '').slice(0, 40);
+  if (!secret || !name) return;
+  const id = 'rumble-raid-' + name + '-' + Math.floor(Date.now() / 120000);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3000);
+  try {
+    const res = await S.relayFetch(secret, S.trimUrl(cfg.relayUrl) + '/v1/alerts/event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ platform: 'rumble', kind: 'raid', name, id }), signal: ctrl.signal });
+    if (res.status === 404) await saveStats({ lastError: 'Update SimpleVoice OBS to show Rumble raid alerts.' });
+  } catch (e) { /* the relay is not reachable: no alert */ } finally { clearTimeout(timer); }
+}
+
 async function handleChat(msg) {
   await dbgReady;
   dbgStat.seen++;
@@ -669,7 +683,14 @@ async function handleChatInner(msg, D) {
   if (msg.don) {
     // With the donation voice on, it reads every donation (also one that holds a command). Without it, the words
     // of a rant, Super Chat or cheer are treated like any chat line; notices (subs, gifts, raids) are not read.
-    if (cfg.chat && cfg.chat.dv && cfg.chat.dv.on) return speakDonation(cfg, msg, D);
+    const raid = msg.don.kind === 'raid' && msg.platform === 'rumble' && S.isSimpleVoice(cfg);
+    if (cfg.chat && cfg.chat.dv && cfg.chat.dv.on) {
+      // the voice line goes out first, so the OBS page already holds it when the raid alert arrives
+      await speakDonation(cfg, msg, D);
+      if (raid) await noteRaid(cfg, msg);
+      return;
+    }
+    if (raid) noteRaid(cfg, msg).catch(() => {});
     if (['rant', 'superchat', 'bits'].indexOf(msg.don.kind) === -1) return dbgEnd(D, 'dropped: a notice, not a chat line');
   }
   msg = Object.assign({}, msg, { text: await restrictEmotes(cfg, msg) });
