@@ -29,17 +29,21 @@
     ['spin', 'Spin', 'tog'], ['wobble', 'Wobble', 'tog'], ['pulse', 'Pulse', 'tog'], ['fade', 'Fade in and out', 'tog'], ['trail', 'Trail behind moving ones', 'tog'],
     ['opacity', 'Solidness', 'range', E.RANGES.opacity[0], E.RANGES.opacity[1], 5, ' %'], ['shadow', 'Shadow', 'tog'], ['outline', 'Border', 'range', E.RANGES.outline[0], E.RANGES.outline[1], 1, ' px'], ['outlineColor', 'Border colour', 'color'], ['glow', 'Glow', 'range', E.RANGES.glow[0], E.RANGES.glow[1], 1, ' px'], ['glowColor', 'Glow colour', 'color'],
     ['Areas', true], ['region', 'Where on the page', 'sel', E.REGIONS], ['edge', 'At the edge of a masked area', 'sel', E.EDGES],
-    ['Amounts and timing', false], ['maxScreen', 'Most on screen', 'range', E.RANGES.maxScreen[0], E.RANGES.maxScreen[1], 5, ''], ['perMessage', 'Most per message', 'range', E.RANGES.perMessage[0], E.RANGES.perMessage[1], 1, ''], ['perViewer', 'Most per viewer in 10 s (0 = no limit)', 'range', E.RANGES.perViewer[0], E.RANGES.perViewer[1], 1, ''], ['cooldown', 'Seconds a viewer waits (0 = none)', 'range', E.RANGES.cooldown[0], E.RANGES.cooldown[1], 1, ' s'],
+    ['Amounts and timing', false], ['maxScreen', 'Most on screen', 'range', E.RANGES.maxScreen[0], E.RANGES.maxScreen[1], 5, ''],
     ['combo', 'Combo: many of the same one set off a burst', 'tog'], ['comboCount', 'How many make a combo', 'range', E.RANGES.comboCount[0], E.RANGES.comboCount[1], 1, ''], ['comboSeconds', 'Within', 'range', E.RANGES.comboSeconds[0], E.RANGES.comboSeconds[1], 1, ' s'],
     ['Events', false], ['onFollow', 'A follow sets off a burst (needs a platform connected in SimpleVoice OBS)', 'tog'], ['onSub', 'A subscription does', 'tog'], ['onRant', 'A rant or Super Chat does', 'tog'], ['onGift', 'Gifted subs do', 'tog'], ['eventCount', 'Emojis in a burst', 'range', E.RANGES.eventCount[0], E.RANGES.eventCount[1], 1, ''], ['eventSet', 'What an event throws', 'text']
   ];
+  // the limits against spam are shown in 6. Behavior + Spamguard (tab Soundbites + Emojis)
+  var LIMITS = [['Limits', true], ['perMessage', 'Most per message', 'range', E.RANGES.perMessage[0], E.RANGES.perMessage[1], 1, ''], ['perViewer', 'Most per viewer in 10 s (0 = no limit)', 'range', E.RANGES.perViewer[0], E.RANGES.perViewer[1], 1, ''], ['cooldown', 'Seconds a viewer waits (0 = none)', 'range', E.RANGES.cooldown[0], E.RANGES.cooldown[1], 1, ' s']];
   function build() {
-    fillControls = window.UIKit.fields($('emControls'), FIELDS, {
+    var o = {
       get: function (k) { return em.s[k]; },
       set: function (k, v) { em.s[k] = v; byHand(); dirty(); },
       maxLength: function () { return 600; },
       group: function (title, box) { if (title === 'Areas') box.appendChild(maskEditor()); }
-    });
+    };
+    var fillMain = window.UIKit.fields($('emControls'), FIELDS, o), fillLimits = window.UIKit.fields($('emLimits'), LIMITS, o);
+    fillControls = function () { fillMain(); fillLimits(); };
   }
 
   /* ------------------------------------------------------------------ masks: shapes drawn over the preview */

@@ -3,13 +3,15 @@
  * Chrome runs it as a service worker and loads lib/shared.js here. Firefox runs it as an event page
  * and loads lib/shared.js first through the manifest (background.scripts).
  */
-if (typeof importScripts === 'function') importScripts('lib/emoji.js', 'lib/chatmaker.js', 'lib/shared.js');
+if (typeof importScripts === 'function') importScripts('lib/emoji.js', 'lib/chatmaker.js', 'lib/bot.js', 'lib/shared.js');
 const S = self.VSShared;
 const VC = self.VSChat;
 
+const SWITCHED_OFF = 'The extension is switched off (6. Behavior + Spamguard, tab General).';
+
 async function getConfig() {
   const { config } = await chrome.storage.local.get('config');
-  return Object.assign({}, S.DEFAULTS, config || {});
+  return S.withDefaults(config);
 }
 
 async function getStats() {
@@ -474,7 +476,7 @@ function removeChatLines(ids) {
 async function chatTest(donation) {
   const cfg = await getConfig();
   if (!cfg.chat || !cfg.chat.id) return { ok: false, error: 'Click Save first.' };
-  if (!cfg.enabled) return { ok: false, error: 'The extension is switched off (6. Behavior).' };
+  if (!cfg.enabled) return { ok: false, error: SWITCHED_OFF };
   const m = VC.randomLine({ donation: !!donation });
   const msg = {
     user: m.user, platform: m.platform, don: m.don, lid: 'test-' + Date.now(), text: m.parts.map((p) => (p.t === 't' ? p.v : p.a)).join(''),
@@ -656,6 +658,402 @@ async function noteRaid(cfg, msg) {
   } catch (e) { /* the relay is not reachable: no alert */ } finally { clearTimeout(timer); }
 }
 
+// ---- chat bot: replies to chat commands and timed messages (Settings > Commands and voices) -----------------------------
+// The bot writes into the chat page itself (content/send.js), so it works only while that page is open and logged in,
+// in every open chat except those the user unticked (local.botRooms, "platform:room": false; popup or settings): a chat
+// that is only being watched has to be unticked, or it gets the replies and timed messages too. Rules: lib/bot.js.
+const BOT = self.VSBot;
+const CHAT_LIVE_MS = 150000; // a chat page counts as open this long after its last report (a hidden tab reports once a minute)
+const PART_GAP_MS = 2000;    // between the chats of a text that had to be split
+const RETRY_MS = 1000;       // a line that was not sent (busy box, locked button) is tried again this much later
+const RETRIES = 10;          // at most this often for a reply
+const TIMED_TRIES = 15;      // and this often for a timed message, then it waits for its next turn
+const botSent = [];          // lines the bot just wrote, to know them again: [{ platform, text, at, hide, by }]
+const botRecent = new Map(); // platform|name|text -> time: the same line from two open copies of a chat counts once
+const typeChains = new Map(); // per chat page: one line is typed at a time
+const timedBusy = new Set();  // platforms with a timed message on its way
+const botSpoken = new Map();  // text -> time: a timed message written to several chats is spoken once per interval
+let botStateChain = Promise.resolve(); // the bot's stored state is read and written one step at a time (never nest botRun)
+
+function botRun(fn) { const run = botStateChain.then(fn); botStateChain = run.catch(() => {}); return run; }
+const botPause = (ms) => new Promise((r) => setTimeout(r, ms));
+function botSettings(cfg) { return BOT.sanitizeBot(cfg.bot, S.normalizeLevel); }
+
+async function botRooms() {
+  const { botRooms: rooms } = await chrome.storage.local.get('botRooms');
+  return rooms && typeof rooms === 'object' ? rooms : {};
+}
+
+// Every chat is ticked until the user unticks it.
+function roomOn(rooms, key) { return !(key in rooms) || rooms[key] > 0; }
+
+// The open chat pages, with the chat ("room": channel or stream) each one shows.
+async function liveChats() {
+  const { chatTabs } = await chrome.storage.session.get('chatTabs');
+  const rooms = await botRooms();
+  const now = Date.now();
+  return Object.keys(chatTabs || {}).map((k) => chatTabs[k])
+    .filter((t) => t.listening && t.room && now - t.at < CHAT_LIVE_MS)
+    .map((t) => ({ tab: t.tab, frame: t.frame || 0, platform: t.platform, room: t.room, key: t.platform + ':' + t.room, armed: roomOn(rooms, t.platform + ':' + t.room), at: t.at }));
+}
+
+// One switched-on chat per platform: the one that reported last.
+function oneChatEach(chats) {
+  const out = {};
+  chats.filter((c) => c.armed).forEach((c) => { if (!out[c.platform] || c.at > out[c.platform].at) out[c.platform] = c; });
+  return out;
+}
+
+// What the settings page shows per platform; a failure is also the red line of the popup.
+function botNote(platform, ok, why) {
+  return botRun(async () => {
+    const { botLog } = await chrome.storage.session.get('botLog');
+    const log = botLog || {};
+    log[platform] = { at: Date.now(), ok, why: why || '' };
+    await chrome.storage.session.set({ botLog: log });
+    if (ok === false) await saveStats({ lastError: 'Chat bot (' + (BOT.PLATFORM_NAMES[platform] || platform) + '): ' + why });
+  });
+}
+
+// Asks the chat page to type one line and press send.
+function typeInChat(chat, text) {
+  const key = chat.tab + ':' + chat.frame;
+  const none = { ok: false, why: 'the chat page did not answer (reload it)' };
+  const run = (typeChains.get(key) || Promise.resolve()).then(async () => {
+    try {
+      return (await chrome.tabs.sendMessage(chat.tab, { type: 'botsend', text, room: chat.room }, { frameId: chat.frame })) || none;
+    } catch (e) { return none; }
+  });
+  typeChains.set(key, run.catch(() => {}));
+  return run;
+}
+
+// A spoken copy of what the bot wrote (same way as every other speech). `item` is the reply, timed message or
+// shout-out: its own voice for the program in use, else `shared` (the shared voice of its tab: replies botVoice, timed
+// messages botTimedVoice, shout-outs none); whether the "@" is said.
+async function botSpeak(cfg, text, platform, item, shared) {
+  const own = item && item.voice && item.voice[S.isSimpleVoice(cfg) ? 'simplevoice' : 'voicestudio'];
+  const voice = (typeof own === 'string' && own.trim()) || shared || cfg.allVoice || ((cfg.mappings || []).find((m) => m.voice) || {}).voice;
+  if (!voice) { await saveStats({ lastError: 'Chat bot: choose a voice for spoken replies (3. Commands and voices, tab Commands).' }); return; }
+  if (!(await relayReady(cfg))) return;
+  const spoken = Array.from(BOT.spoken(text, !!(item && item.sayAt), item && item.links ? { scheme: !!item.scheme } : null)).slice(0, cfg.maxChars).join('');
+  await postToRelay(cfg, S.buildChatPayload(cfg, spoken, voice, { user: '', platform }, false));
+}
+
+// Writes the chats of one text into one chat page and says what happened.
+async function botPost(cfg, chat, parts, opts) {
+  for (let i = 0; i < parts.length; i++) {
+    if (i) await botPause(PART_GAP_MS);
+    const line = { platform: chat.platform, text: parts[i], at: Date.now(), hide: !!opts.hide, by: '' };
+    botSent.push(line); // before typing: the line can show up in the chat before the page has answered
+    let res = await typeInChat(chat, parts[i]);
+    // the line was not sent (somebody is typing in that box, or the send button is locked): a reply tries again
+    // soon, and so does the rest of a split text; a timed message comes back by itself
+    for (let n = 0; (res.busy || res.locked) && (opts.patient || i) && n < RETRIES; n++) {
+      await botPause(RETRY_MS);
+      line.at = Date.now();
+      res = await typeInChat(chat, parts[i]);
+    }
+    if (!res.ok) return { ok: false, busy: !!(res.busy || res.locked) && !i, why: (i ? 'only ' + i + ' of ' + parts.length + ' chats written: ' : '') + res.why };
+  }
+  if (opts.speak) botSpeak(cfg, parts.join(' '), chat.platform, opts.item, opts.shared).catch(() => {});
+  return { ok: true, chats: parts.length };
+}
+
+// A viewer used a command: check who, the Spamguard, then answer in the chat the command came from.
+async function botAnswer(cfg, msg, hit) {
+  const platform = msg.platform, reply = hit.reply;
+  const may = await chatterReaches(cfg, msg, reply.access, hit.name);
+  if (!may.ok) return botNote(platform, null, may.why);
+  if (!(await relayReady(cfg))) return botNote(platform, false, 'the relay is not ready (see the pairing page)');
+  const text = BOT.compose(reply.text, { user: msg.user, voices: BOT.voiceList(cfg.mappings), comma: reply.comma });
+  if (text.error) return botNote(platform, false, text.error);
+  const spam = botSettings(cfg).spam;
+  const tryGuard = (free) => botRun(async () => {
+    const { botGuard } = await chrome.storage.session.get('botGuard');
+    const all = botGuard || {};
+    const state = all[platform] || {}; // counted per platform: one chat never sees the answers in another
+    const g = BOT.guard(spam, state, S.chatterKey(platform, msg.user), BOT.trigger(reply, reply.words[0]), Date.now(), free);
+    if (g.ok) { all[platform] = state; await chrome.storage.session.set({ botGuard: all }); }
+    return g;
+  });
+  let pass = await tryGuard(false);
+  // a cooldown or the repeat pause: the channel owner and the listed names do not wait (asked only now, so nobody
+  // else waits for the relay's role check)
+  if (!pass.ok && pass.kind !== 'minute' && await botFree(cfg, msg, spam)) pass = await tryGuard(true);
+  if (!pass.ok) return botNote(platform, null, '"' + hit.name + '" not answered: ' + pass.why);
+  const chat = { tab: msg.tab, frame: msg.frame || 0, platform, room: msg.room };
+  const res = await botPost(cfg, chat, text.parts, { hide: reply.hide, speak: reply.speak, patient: true, item: reply, shared: cfg.botVoice });
+  return botNote(platform, res.ok, res.ok ? '"' + hit.name + '" answered' : res.why);
+}
+
+// The channel owner (badge, else the relay's role check) and the names listed in 6. Behavior + Spamguard.
+async function botFree(cfg, msg, spam) {
+  if (BOT.nameListed(spam.free, msg.user)) return true;
+  if (S.levelAllows('owner', S.chatterRank(msg.badges, ''))) return true;
+  return S.levelAllows('owner', S.chatterRank(msg.badges, await relayRole(cfg, msg.platform, msg.user)));
+}
+
+// A subscription or gift notice in a ticked chat: its shout-out is written into that chat.
+async function shoutFromChat(cfg, msg) {
+  if (!roomOn(await botRooms(), msg.platform + ':' + msg.room)) return;
+  const chat = { tab: msg.tab, frame: msg.frame || 0, platform: msg.platform, room: msg.room };
+  await shoutEvent(cfg, msg.platform, msg.don.kind === 'gifted' ? 'gift' : 'sub', msg.user, msg.don.count || 1, chat);
+}
+
+// Every chat line passes here before anything else is decided: did the bot write it itself, and does it ask for a
+// command reply? Answering and counting run on the side, so they never hold up speech. An ignored name is never
+// answered or counted, but the bot's own line is known again also when the streamer ignores their own name.
+function botSeen(cfg, msg, ignored) {
+  const bot = botSettings(cfg), now = Date.now();
+  const own = BOT.findOwn(botSent, msg.platform, S.chatterKey(msg.platform, msg.user), msg.text, now);
+  const hit = own || ignored ? null : BOT.matchReply(bot, msg.platform, msg.text);
+  if (msg.room && msg.tab !== undefined && (own || !ignored) && (hit || bot.timed.on)) {
+    botRooms().then((rooms) => {
+      if (!roomOn(rooms, msg.platform + ':' + msg.room)) return;
+      const key = msg.platform + '|' + (msg.user || '') + '|' + msg.text;
+      botRecent.forEach((t, k) => { if (now - t > 3000) botRecent.delete(k); });
+      if (botRecent.has(key)) return;
+      botRecent.set(key, now);
+      if (bot.timed.on) botRun(() => timedLine(msg.platform, !!own, now)).then(botTick).catch(() => {});
+      if (hit) botAnswer(cfg, msg, hit).catch(() => {});
+    }).catch(() => {});
+  }
+  return { own, hit };
+}
+
+async function timedLine(platform, own, now) {
+  const { botTimed } = await chrome.storage.session.get('botTimed');
+  const all = botTimed || {};
+  if (!all[platform]) all[platform] = BOT.newTimer(now);
+  BOT.noteLine(all[platform], own, now);
+  await chrome.storage.session.set({ botTimed: all });
+}
+
+// Timed messages. The chat pages report every 20 seconds (once a minute in a hidden tab): that wakes this script and
+// drives the timer, so no alarm permission is needed. A platform's timer starts when its chat is first seen and is
+// forgotten when the chat is closed.
+function botTick() {
+  return botRun(async () => {
+    const cfg = await getConfig();
+    const timed = botSettings(cfg).timed;
+    const { botTimed } = await chrome.storage.session.get('botTimed');
+    const all = botTimed || {};
+    const chats = cfg.enabled && timed.on ? oneChatEach(await liveChats()) : {};
+    const now = Date.now();
+    Object.keys(all).forEach((p) => { if (!chats[p]) delete all[p]; });
+    const due = [];
+    Object.keys(chats).forEach((p) => {
+      if (!all[p]) all[p] = BOT.newTimer(now);
+      if (timedBusy.has(p)) return;
+      const next = BOT.timedNext(timed, all[p], p, now);
+      if (next.item) { timedBusy.add(p); due.push([p, next]); }
+    });
+    await chrome.storage.session.set({ botTimed: all });
+    due.forEach(([p, next]) => { timedPost(cfg, chats[p], next).catch(() => {}).then(() => timedBusy.delete(p)); });
+  });
+}
+
+async function timedPost(cfg, chat, next) {
+  const item = next.item;
+  let res, ready = false, again = 0;
+  if (!(await relayReady(cfg))) res = { ok: false, busy: true, why: 'the relay is not ready (see the pairing page)' };
+  else {
+    ready = true;
+    const text = BOT.compose(item.text, { voices: BOT.voiceList(cfg.mappings), comma: item.comma });
+    res = text.error ? { ok: false, why: text.error } : await botPost(cfg, chat, text.parts, { hide: item.hide });
+    if (res.ok && item.speak) {
+      const every = (item.every || botSettings(cfg).timed.every) * 60000;
+      if (!(Date.now() - (botSpoken.get(item.text) || 0) < every - 60000)) {
+        botSpoken.set(item.text, Date.now());
+        botSpeak(cfg, text.parts.join(' '), chat.platform, item, cfg.botTimedVoice).catch(() => {});
+      }
+    }
+  }
+  await botRun(async () => {
+    const { botTimed } = await chrome.storage.session.get('botTimed');
+    const st = botTimed && botTimed[chat.platform];
+    const timed = botSettings(await getConfig()).timed;
+    if (!st) return;
+    if (res.busy && !ready) again = 30000;                                // the relay is away
+    else if (res.busy && (st.tries || 0) < TIMED_TRIES) { st.tries = (st.tries || 0) + 1; again = RETRY_MS; }
+    if (again) st.retryAt = Date.now() + again;                          // try again
+    else {
+      st.tries = 0;
+      if (timed.items[next.index]) BOT.timedSent(timed, st, next, Date.now()); // written, or refused: next time
+    }
+    await chrome.storage.session.set({ botTimed });
+  });
+  await botNote(chat.platform, res.ok, res.ok ? 'timed message ' + (next.index + 1) + ' written' : res.why);
+  // the chat pages only report every 20 seconds or more: a short retry has its own timer
+  if (again && again < 30000) setTimeout(() => { botTick().catch(() => {}); }, again + 50);
+}
+
+// ---- shout-outs: the streamer's own line for a new follower, subscriber or gifter --------------------------------------
+// Subscriptions and gifts come from the chat page (a notice row), follows from SimpleVoice OBS (its platform
+// connections; GET /v1/follows). Every event waits in session.botShout until it is due: at once, or after the
+// collecting time, when one line names everybody of that time. Shout-outs share the limit of replies per minute;
+// a line that would pass it waits for a free place instead of being dropped.
+let followCheckedAt = 0, followOffUntil = 0, followTimer = null;
+
+async function shoutEvent(cfg, platform, kind, user, count, chat) {
+  const sh = botSettings(cfg).shout[kind];
+  if (!sh || !sh.on || sh.plats[platform] === false || !user || S.isIgnoredName(cfg, user)) return;
+  await botRun(async () => {
+    const { botShout } = await chrome.storage.session.get('botShout');
+    const all = Array.isArray(botShout) ? botShout : [];
+    const now = Date.now();
+    let e = sh.collect ? all.find((x) => x.platform === platform && x.kind === kind && x.collect) : null;
+    if (!e) {
+      e = { platform, kind, users: [], count: 0, due: now + (sh.collect ? sh.collectSec * 1000 : 0), collect: sh.collect, chat: chat || null };
+      all.push(e);
+    }
+    if (!e.users.some((u) => u.toLowerCase() === String(user).toLowerCase())) e.users.push(String(user).slice(0, 60));
+    e.count += Math.max(1, Math.min(100000, parseInt(count, 10) || 1));
+    if (chat) e.chat = chat;
+    await chrome.storage.session.set({ botShout: all.slice(-200) });
+  });
+  shoutFlush().catch(() => {});
+}
+
+let shoutTimer = null;
+function shoutFlush() {
+  return botRun(async () => {
+    const cfg = await getConfig();
+    const bot = botSettings(cfg);
+    const { botShout, botGuard } = await chrome.storage.session.get(['botShout', 'botGuard']);
+    let all = Array.isArray(botShout) ? botShout : [];
+    const guard = botGuard || {};
+    const now = Date.now(), send = [];
+    const chats = oneChatEach(await liveChats());
+    all = all.filter((e) => {
+      if (e.due > now) return true;
+      const sh = bot.shout[e.kind];
+      if (!cfg.enabled || !sh || !sh.on) return false;                 // switched off meanwhile: dropped
+      const chat = e.kind === 'follow' || !e.chat ? chats[e.platform] : e.chat;
+      if (!chat) return false;                                           // no ticked chat of that platform is open
+      const state = guard[e.platform] || (guard[e.platform] = {});
+      const slot = BOT.minuteSlot(bot.spam, state, now);
+      if (!slot.ok) { e.due = slot.at; return true; }                    // the limit per minute: later, not dropped
+      send.push([e, sh, chat]);
+      return false;
+    });
+    await chrome.storage.session.set({ botShout: all, botGuard: guard });
+    if (shoutTimer) clearTimeout(shoutTimer);
+    shoutTimer = null;
+    if (all.length) shoutTimer = setTimeout(() => { shoutFlush().catch(() => {}); }, Math.max(200, Math.min(...all.map((e) => e.due)) - now + 50));
+    return send;
+  }).then((send) => Promise.all(send.map(async ([e, sh, chat]) => {
+    const cfg = await getConfig();
+    const name = 'shout-out ' + BOT.SHOUT_NAMES[e.kind].toLowerCase();
+    if (!(await relayReady(cfg))) return botNote(e.platform, false, name + ': the relay is not ready (see the pairing page)');
+    const text = BOT.compose(sh.text, { users: e.users, count: e.count, voices: BOT.voiceList(cfg.mappings), comma: sh.comma });
+    if (text.error) return botNote(e.platform, false, name + ': ' + text.error);
+    const res = await botPost(cfg, chat, text.parts, { hide: sh.hide, speak: sh.speak, patient: true, item: sh, shared: '' });
+    return botNote(e.platform, res.ok, res.ok ? name + ' written (' + e.users.length + (e.users.length === 1 ? ' name)' : ' names)') : name + ': ' + res.why);
+  })));
+}
+
+// Follows: SimpleVoice OBS numbers every follow its platform connections report. Asked every 3 seconds while a
+// follow shout-out is on and a chat page is open (a hidden chat page reports only once a minute, too slow for a
+// greeting); the first answer only sets the starting point, so nobody who followed before is greeted. An older
+// SimpleVoice OBS has no such call: asked again after ten minutes.
+async function followPoll(cfg) {
+  const now = Date.now();
+  const sh = botSettings(cfg).shout.follow;
+  if (!cfg.enabled || !sh.on || !S.isSimpleVoice(cfg) || now - followCheckedAt < 3000 || now < followOffUntil) return;
+  followCheckedAt = now;
+  if (!(await liveChats()).some((c) => c.armed)) return; // no chat open: nothing to greet in, and no more asking
+  if (!followTimer) followTimer = setTimeout(() => { followTimer = null; shoutWake(); }, 3100);
+  if (!(await relayReady(cfg))) return;
+  const base = S.trimUrl(cfg.relayUrl);
+  const { botFollow } = await chrome.storage.session.get('botFollow');
+  const mark = botFollow && botFollow.base === base ? botFollow.seq : null;
+  let res;
+  try {
+    res = await S.relayFetch(await getSecret(), base + '/v1/follows?since=' + (mark === null ? 0 : mark));
+  } catch (e) { return; }
+  if (res.status === 404) { followOffUntil = now + 600000; return; }
+  if (!res.ok) return;
+  const j = await res.json().catch(() => null);
+  if (!j || typeof j.seq !== 'number' || !Array.isArray(j.items)) return;
+  await chrome.storage.session.set({ botFollow: { base, seq: j.seq } });
+  if (mark === null || j.seq < mark) return; // the first answer, or SimpleVoice OBS started again: from now on
+  for (const it of j.items) {
+    if (it && typeof it.name === 'string' && BOT.PLATFORMS.indexOf(it.platform) !== -1) await shoutEvent(cfg, it.platform, 'follow', it.name, 1, null);
+  }
+}
+
+// The chat pages wake this script (their reports, their lines): due shout-outs are written, follows are asked for.
+let shoutWokeAt = 0;
+function shoutWake() {
+  if (Date.now() - shoutWokeAt < 1000) return; // a busy chat wakes it with every line: once a second is enough
+  shoutWokeAt = Date.now();
+  getConfig().then((cfg) => followPoll(cfg)).catch(() => {});
+  shoutFlush().catch(() => {});
+}
+
+// For the settings page and the popup: the open chats, which are switched on, and what the timer waits for.
+async function botStatus() {
+  const cfg = await getConfig();
+  const bot = botSettings(cfg);
+  const chats = await liveChats();
+  const { botTimed, botLog } = await chrome.storage.session.get(['botTimed', 'botLog']);
+  const now = Date.now();
+  const timed = {};
+  Object.keys(oneChatEach(chats)).forEach((p) => {
+    const st = botTimed && botTimed[p];
+    const next = st ? BOT.timedNext(bot.timed, st, p, now) : { wait: bot.timed.on ? 'start' : 'off' };
+    timed[p] = next.item ? { wait: 'now' } : next;
+  });
+  const seen = {};
+  const list = chats.filter((c) => !seen[c.key] && (seen[c.key] = true)).map((c) => ({ key: c.key, platform: c.platform, room: c.room, armed: c.armed }));
+  return { ok: true, enabled: cfg.enabled, used: bot.replies.length > 0 || bot.timed.on || BOT.SHOUTS.some((k) => bot.shout[k].on), timedOn: bot.timed.on, chats: list, timed, log: botLog || {}, now };
+}
+
+// The switch "the bot writes in this chat".
+function botArm(key, on) {
+  return botRun(async () => {
+    const rooms = await botRooms();
+    if (!/^(rumble|youtube|twitch|kick):.{1,120}$/.test(String(key))) return;
+    rooms[key] = on ? Date.now() : -Date.now(); // the sign says ticked or not, the number when
+    Object.keys(rooms).sort((a, b) => Math.abs(rooms[b]) - Math.abs(rooms[a])).slice(60).forEach((k) => delete rooms[k]);
+    await chrome.storage.local.set({ botRooms: rooms });
+  }).then(botTick).then(() => ({ ok: true }));
+}
+
+// "Send now" of a reply or a timed message on the settings page: into every switched-on chat of its platforms.
+async function botNow(item) {
+  const cfg = await getConfig();
+  item = item || {};
+  if (!cfg.enabled) return { ok: false, error: SWITCHED_OFF };
+  if (!(await relayReady(cfg, true))) return { ok: false, error: S.relayGateMessage(gate) };
+  if (BOT.textLength(item.text) > BOT.LIMIT) return { ok: false, error: 'The text is longer than ' + BOT.LIMIT + ' characters.' };
+  if (BOT.startsLikeSiteCommand(item.text)) return { ok: false, error: 'A text cannot start with / or . (chat sites run those as commands).' };
+  const text = BOT.compose(item.text, { user: 'test', count: 1, voices: BOT.voiceList(cfg.mappings), comma: item.comma });
+  if (text.error) return { ok: false, error: text.error };
+  const chats = oneChatEach(await liveChats());
+  const platforms = Object.keys(chats).filter((p) => !item.plats || item.plats[p] !== false);
+  if (!platforms.length) return { ok: false, error: 'No open chat is switched on for the bot. Open your chat page and switch it on in the list at the top of this tab.' };
+  const results = await Promise.all(platforms.map(async (p) => {
+    const res = await botPost(cfg, chats[p], text.parts, { hide: !!item.hide, patient: true });
+    await botNote(p, res.ok, res.ok ? 'test written' : res.why);
+    return { platform: p, ok: res.ok, chats: res.chats || 0, why: res.why || '' };
+  }));
+  const shared = item.kind === 'timed' ? cfg.botTimedVoice : item.kind === 'shout' ? '' : cfg.botVoice;
+  if (item.speak && results.some((r) => r.ok)) botSpeak(cfg, text.parts.join(' '), platforms[0], item, shared).catch(() => {});
+  return { ok: true, results };
+}
+
+// Saving other timed settings starts the timers again.
+try {
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area !== 'local' || !ch.config) return;
+    const a = ch.config.oldValue && ch.config.oldValue.bot, b = ch.config.newValue && ch.config.newValue.bot;
+    if (JSON.stringify(a && a.timed) !== JSON.stringify(b && b.timed)) botRun(() => chrome.storage.session.set({ botTimed: {} })).then(botTick).catch(() => {});
+  });
+} catch (e) { /* tests without it */ }
+
 async function handleChat(msg) {
   await dbgReady;
   dbgStat.seen++;
@@ -670,14 +1068,24 @@ async function handleChat(msg) {
 }
 
 async function handleChatInner(msg, D) {
-  if (isDuplicate(msg)) return dbgEnd(D, 'dropped: same message again');
   const cfg = await getConfig();
+  // The chat bot looks first: a command seen on a second open copy of a chat must not be lost to the duplicate check.
+  const bot = cfg.enabled ? botSeen(cfg, msg, S.isIgnoredName(cfg, msg.user)) : { own: null, hit: null };
+  if (isDuplicate(msg)) return dbgEnd(D, 'dropped: same message again');
   dbgMark(D, 'bc');
   if (!cfg.enabled || !cfg.overlayId) return dbgEnd(D, 'dropped: extension off');
   if (S.isIgnoredName(cfg, msg.user)) return dbgEnd(D, 'dropped: ignored name'); // completely ignored: not read, not shown, no beep
+  if (bot.own) {
+    // the bot's own line: never a command, never read by "Read all chat"; in the chat overlay unless switched off
+    if (!bot.own.hide) forwardChat(cfg, msg);
+    return dbgEnd(D, 'dropped: written by the chat bot');
+  }
   if (msg.don) msg = Object.assign({}, msg, { don: cleanDonation(msg.don) });
+  if (msg.don && (msg.don.kind === 'sub' || msg.don.kind === 'gifted') && msg.room && msg.tab !== undefined) shoutFromChat(cfg, msg).catch(() => {});
+  shoutWake();
   noteCredit(cfg, msg);
   noteEmoji(cfg, msg);
+  if (bot.hit && bot.hit.reply.hideCmd && !msg.don) return dbgEnd(D, 'dropped: a bot command, kept out of the overlay and not read');
   forwardChat(cfg, msg); // the chat overlay shows every other line; what is read aloud is decided below
   if (msg.don && msg.platform === 'rumble' && (msg.don.kind === 'rant' || msg.don.kind === 'gifted') && S.isSimpleVoice(cfg)) noteChatName(cfg, msg).catch(() => {});
   if (msg.don) {
@@ -761,21 +1169,29 @@ async function handleChatInner(msg, D) {
 async function handleTest() {
   const cfg = await getConfig();
   if (!(await relayReady(cfg, true))) return { ok: false, error: S.relayGateMessage(gate) };
-  if (!cfg.enabled) return { ok: false, error: 'The extension is switched off (6. Behavior).' };
+  if (!cfg.enabled) return { ok: false, error: SWITCHED_OFF };
   const mapping = (cfg.mappings || []).find((m) => m.command && m.voice);
   if (!mapping) return { ok: false, error: 'Add a command and voice first.' };
   const result = { mapping, command: S.normalizeCommand(mapping.command), spoken: Array.from('This is a test of the command !' + S.normalizeCommand(mapping.command) + '.').slice(0, cfg.maxChars).join('') };
   return postToRelay(cfg, S.buildPayload(cfg, result, { user: 'test', platform: 'extension' }));
 }
 
-// Which chat tabs are open and being listened to (shown in the popup).
-async function recordChatStatus(tabId, frameId, msg) {
+// Which chat tabs are open and being listened to (shown in the popup, and where the chat bot can write).
+let statusChain = Promise.resolve(); // one write at a time, so two chat pages do not overwrite each other
+function recordChatStatus(tabId, frameId, msg) {
+  const run = statusChain.then(() => writeChatStatus(tabId, frameId, msg));
+  statusChain = run.catch(() => {});
+  return run;
+}
+async function writeChatStatus(tabId, frameId, msg) {
   const { chatTabs } = await chrome.storage.session.get('chatTabs');
   const map = chatTabs || {};
   const now = Date.now();
-  Object.keys(map).forEach((k) => { if (now - map[k].at > 60000) delete map[k]; });
+  Object.keys(map).forEach((k) => { if (now - map[k].at > CHAT_LIVE_MS) delete map[k]; });
   map[tabId + ':' + frameId] = {
     tab: tabId,
+    frame: frameId,
+    room: String(msg.room || '').slice(0, 120),
     platform: String(msg.platform || ''),
     listening: !!msg.listening,
     seen: Number(msg.seen) || 0,
@@ -901,14 +1317,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ on: dbgOn, stat: dbgStat, version: chrome.runtime.getManifest().version });
     return false;
   }
+  if (msg.type === 'vswait') {
+    // a hidden chat page asks to be woken: timers of this script are not slowed (content/send.js)
+    setTimeout(() => sendResponse({ ok: true }), Math.max(0, Math.min(3000, Number(msg.ms) || 0)));
+    return true;
+  }
   if (msg.type === 'chatstatus') {
-    if (sender.tab) recordChatStatus(sender.tab.id, sender.frameId || 0, msg).catch(() => {});
+    if (sender.tab) recordChatStatus(sender.tab.id, sender.frameId || 0, msg).then(botTick).then(shoutWake).catch(() => {});
     refreshSoundbites(false).catch(() => {});
     return false;
   }
   if (msg.type === 'chat') {
     // one at a time, in arrival order, so quick messages are spoken in the order they were written
     msg.recvAt = Date.now();
+    msg.tab = sender.tab ? sender.tab.id : undefined; // where the chat bot answers
+    msg.frame = sender.frameId || 0;
     chatQueue = chatQueue.then(() => handleChat(msg)).then(() => sendResponse({ ok: true }), (e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }
@@ -923,7 +1346,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === 'structreport') {
-    // From a chat page: what its rows look like (Settings, Commands > Chat structure loader waits for this). No names.
+    // From a chat page: what its rows look like (Settings, 6. Behavior + Spamguard > Chat loader waits for this). No names.
     if (!sender || !sender.tab) { sendResponse({ ok: false }); return false; }
     const items = (Array.isArray(msg.items) ? msg.items : []).slice(0, 200)
       .map((it) => S.structEntry(Object.assign({}, it, { platform: msg.platform }))).filter(Boolean);
@@ -978,6 +1401,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     obsNewId(msg.which).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }
+  if (msg.type === 'botstatus') {
+    botStatus().then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+    return true;
+  }
+  if (msg.type === 'botarm') {
+    botArm(msg.key, !!msg.on).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+    return true;
+  }
+  if (msg.type === 'botnow') {
+    botNow(msg.item).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+    return true;
+  }
   if (msg.type === 'resetvoices') {
     chrome.storage.session.remove(['chatterVoices', 'chatterVoices_voicestudio', 'chatterVoices_simplevoice', 'lastSpeaker']).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
@@ -999,7 +1434,7 @@ async function injectIntoOpenTabs() {
     let tabs = [];
     try { tabs = await chrome.tabs.query({ url: hosts.map((h) => h + '/*') }); } catch (e) { continue; }
     for (const t of tabs) {
-      chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: !!cs.all_frames }, files: cs.js }).catch(() => {});
+      chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: !!cs.all_frames }, files: cs.js, world: cs.world || 'ISOLATED' }).catch(() => {});
     }
   }
 }

@@ -3,7 +3,8 @@
  * selectors; this file watches the chat list, picks out messages that begin with
  * "!" (or every line, while "Read all chat" is on) and forwards them to the service worker, which
  * decides what to do with them.
- * It also reports a small status (listening or not, messages seen) that the popup shows.
+ * It also reports a small status (listening or not, messages seen) that the popup shows, and writes the lines of
+ * the chat bot into the chat box (content/send.js) when the service worker asks for it.
  */
 (function () {
   'use strict';
@@ -15,12 +16,16 @@
   var POLL_MS = 1000;       // how often we check that we are attached to the live chat list
 
   window.VSCapture = {
+    // A short text from the page, quoted, for the structure findings of the readers (their probe).
+    quote: function (s) { return '"' + String(s || '').replace(/\s+/g, ' ').trim().slice(0, 60) + '"'; },
     /*
      * opts: {
      *   platform, containerSelector, messageSelector,
      *   extract(el) -> { id, user, text, badges? } | null,
      *   probe(el) -> [{ part, detail, odd? }]   (optional: what the row looks like, for the structure loader and
      *                                            logger; never used to decide anything)
+     *   room() -> the channel or stream this chat page shows ('' when unknown)
+     *   compose() -> { input, button, kind } | null   the chat box and its send button, see content/send.js
      * }
      */
     start: function (opts) {
@@ -45,6 +50,9 @@
         if (observer) observer.disconnect();
         if (goneObserver) goneObserver.disconnect();
         timers.forEach(clearInterval);
+        document.removeEventListener('vs-frame-wanted', onFrameWanted);
+        // a newer copy of this script sets it for itself
+        if (root.getAttribute('data-vs-capture') === token) setAwake();
       }
       // "Read all chat" switch, mirrored from the settings. When off, only "!" lines leave the page.
       // chatOn: the chat overlay (Settings > Chatmaker) is switched on, so every line leaves the page with how it looks.
@@ -54,6 +62,10 @@
       var emojisOn = false;   // the emoji overlay needs the emotes of every line
       var donVoice = false;   // donations are read aloud: their rows leave the page even when nothing else does
       var delOn = false;      // removed messages are reported, so the chat overlay can remove them too
+      var timedOn = false;    // timed messages wait for quiet moments, so they need to know about every line
+      var plainOn = false;    // a chat bot reply to a word without "!" (such as "hello") needs the lines without "!"
+      var shoutOn = false;    // a shout-out for subscriptions or gifts needs their notice rows
+      var enabledOn = false;  // the extension is switched on
       var rowLine = new WeakMap(), reportedGone = new WeakSet(), lineNo = 0, goneObserver = null;
       function setFlags(c) {
         donVoice = !!(c && c.enabled !== false && c.chat && c.chat.dv && c.chat.dv.on);
@@ -62,7 +74,29 @@
         chatOn = !!(c && c.enabled !== false && c.chat && c.chat.on && c.chat.id);
         creditsOn = !!(c && c.enabled !== false && c.chat && c.chat.cr && c.chat.cr.on && c.chat.cr.id);
         emojisOn = !!(c && c.enabled !== false && c.chat && c.chat.em && c.chat.em.on && c.chat.em.id);
+        timedOn = !!(c && c.enabled !== false && c.bot && c.bot.timed && c.bot.timed.on);
+        var sh = c && c.bot && c.bot.shout;
+        shoutOn = !!(c && c.enabled !== false && sh && ((sh.sub && sh.sub.on) || (sh.gift && sh.gift.on)));
+        plainOn = !!(c && c.enabled !== false && c.bot && Array.isArray(c.bot.replies) && c.bot.replies.some(function (r) { return r && r.on !== false && r.bang === false; }));
+        enabledOn = !!(c && c.enabled !== false);
+        setAwake();
       }
+      // While a chat is read, the page is told it is in front (content/awake.js), so it goes on drawing new
+      // lines and unlocking its send button in a tab that cannot be seen.
+      function setAwake() {
+        var on = !dead && enabledOn && !!(bound && bound.isConnected);
+        root.setAttribute('data-vs-awake', on ? '1' : '0');
+      }
+      // runs `fn` after `ms`, also on time in a hidden tab
+      function later(fn, ms) {
+        if (window.VSSend && window.VSSend.wait) window.VSSend.wait(ms).then(fn); else setTimeout(fn, ms);
+      }
+      // the hidden page asks for its next animation frame (content/awake.js)
+      var onFrameWanted = function () {
+        later(function () { if (!dead) document.dispatchEvent(new Event('vs-frame')); }, 50);
+      };
+      document.addEventListener('vs-frame-wanted', onFrameWanted);
+      function roomNow() { try { return String((opts.room && opts.room()) || ''); } catch (e) { return ''; } }
       try {
         chrome.storage.local.get('config', function (r) { setFlags(r && r.config); });
         chrome.storage.onChanged.addListener(function (ch, area) {
@@ -171,7 +205,7 @@
         while ((m = re.exec(text))) { if (emoteNames[m[1].toLowerCase()]) return true; }
         return false;
       }
-      // ---- chat structure (Settings: Commands > Chat structure loader, and Debug > Structure logger) ----
+      // ---- chat structure (Settings: 6. Behavior + Spamguard > Chat loader, and Debug > Structure logger) ----
       // probe() describes a row: where the name, message, roles and time are. Once per page a short report goes to the
       // extension (the loader waits for it); while the structure logger is on, the findings are counted and sent every
       // 30 seconds. This only describes the page: it never changes what is read or who may use what. No names.
@@ -249,7 +283,8 @@
       }
 
       function report() {
-        safeSend({ type: 'chatstatus', platform: opts.platform, listening: !!(bound && bound.isConnected), seen: seenCount, last: lastCommand });
+        setAwake();
+        safeSend({ type: 'chatstatus', platform: opts.platform, room: roomNow(), listening: !!(bound && bound.isConnected), seen: seenCount, last: lastCommand });
       }
 
       function sigOf(info) { return info ? (info.id || '') + '|' + (info.user || '') + '|' + (info.text || '') + '|' + donKey(info) + '|' + (info.pics || '') : ''; }
@@ -283,11 +318,11 @@
         function unfinished(info) {
           return !info || !hasContent(info) || !!(info.don && info.don.kind === 'rant' && !info.don.text) || !!(info.don && !info.user);
         }
-        setTimeout(function attempt() {
+        later(function attempt() {
           if (dead) return;
           var info;
           try { info = read(el); } catch (e) { info = null; }
-          if (unfinished(info) && ++tries <= LATE_TRIES && el.isConnected !== false && !isGone(el)) { setTimeout(attempt, LATE_MS); return; }
+          if (unfinished(info) && ++tries <= LATE_TRIES && el.isConnected !== false && !isGone(el)) { later(attempt, LATE_MS); return; }
           pending.delete(el);
           try { structRow(el); } catch (e) { /* only a description of the page */ }
           if (!info || !hasContent(info) || isGone(el)) return;
@@ -299,7 +334,7 @@
           var isBang = text.charAt(0) === '!';
           // a Rumble rant, gift or raid always goes on: SimpleVoice's alerts need what is seen here
           var forAlert = opts.platform === 'rumble' && !!info.don && (info.don.kind === 'rant' || info.don.kind === 'gifted' || info.don.kind === 'raid');
-          if (!isBang && !forwardAll && !chatOn && !creditsOn && !emojisOn && !(info.don && donVoice) && !forAlert && !hasEmote(text)) return;
+          if (!isBang && !forwardAll && !chatOn && !creditsOn && !emojisOn && !timedOn && !plainOn && !(info.don && (donVoice || shoutOn)) && !forAlert && !hasEmote(text)) return;
           var rich = null;
           if ((chatOn || emojisOn) && opts.rich) { try { rich = richOf(el); } catch (e) { rich = null; } }
           var firstOfKind = false;
@@ -319,7 +354,7 @@
           Object.keys(recent).forEach(function (k) { if (now - recent[k] > 10000) delete recent[k]; });
           info.text = text;
           var sentAt = Date.now();
-          var out = { type: 'chat', platform: opts.platform, user: info.user || '', text: info.text, badges: info.badges || [], id: info.id || '',
+          var out = { type: 'chat', platform: opts.platform, room: roomNow(), user: info.user || '', text: info.text, badges: info.badges || [], id: info.id || '',
             ts: { cs: seenAt, cw: sentAt, hv: document.visibilityState === 'visible' ? 0 : 1 } };
           if (rich) out.rich = rich;
           if (info.don) out.don = info.don;
@@ -411,6 +446,17 @@
         if (!structReport.sent && structReport.rows && Date.now() - structReport.started > 20000) structSendReport();
         if (structOn && Date.now() - structLastFlush >= STRUCT_FLUSH_MS) { structLastFlush = Date.now(); structFlush(); }
       }, 10000));
+      // The chat bot writes a line. Only the newest copy of this script answers, and only while the page still shows
+      // the chat the line is meant for (a single-page site may have moved to another channel meanwhile).
+      try {
+        chrome.runtime.onMessage.addListener(function (msg, sender, respond) {
+          if (!msg || msg.type !== 'botsend' || dead || root.getAttribute('data-vs-capture') !== token) return false;
+          if (!opts.compose || !window.VSSend) respond({ ok: false, why: 'this page cannot be written to' });
+          else if (!msg.room || roomNow() !== msg.room) respond({ ok: false, why: 'the page shows another chat now' });
+          else window.VSSend.send(opts.compose, String(msg.text || '')).then(respond);
+          return true;
+        });
+      } catch (e) { /* extension reloaded */ }
       // for the platform scripts: is this emote name one that has a sound clip?
       opts.isEmote = function (name) { return !!emoteNames[String(name || '').replace(/:/g, '').toLowerCase()]; };
       report();

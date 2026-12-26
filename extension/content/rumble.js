@@ -135,9 +135,8 @@ function rowBadges(el) {
 // account, data-entity-type = "user" or "channel", class chat-history--subscribed for a paid subscriber or a Locals
 // supporter) > .chat-history--username, .chat-history--badges-wrapper img.chat-history--user-badge (title = the
 // badge's name, src = its picture), .chat-history--message. A row has no time. Rants and notifications are other rows.
-function quote(s) { return '"' + String(s || '').replace(/\s+/g, ' ').trim().slice(0, 60) + '"'; }
 function fileOf(src) { return String(src || '').split('?')[0].split('/').pop().slice(0, 60); }
-function rowClasses(el) { return quote(String(el.className || '').replace(/\bjs-[\w-]+/g, '')); }
+function rowClasses(el) { return VSCapture.quote(String(el.className || '').replace(/\bjs-[\w-]+/g, '')); }
 function probeRow(el) {
   var out = [];
   if (el.classList.contains('chat-history--rant')) {
@@ -171,7 +170,7 @@ function probeRow(el) {
   else {
     wrap.querySelectorAll('img').forEach(function (img) {
       var w = badgeWord(img);
-      var what = 'title ' + quote(img.getAttribute('title')) + ', file ' + fileOf(img.getAttribute('src'));
+      var what = 'title ' + VSCapture.quote(img.getAttribute('title')) + ', file ' + fileOf(img.getAttribute('src'));
       if (w) { words.push(w); out.push({ part: 'roles', detail: w + ' <- ' + what }); }
       else if (/verified/i.test(what)) out.push({ part: 'roles', detail: 'verified (not a role) <- ' + what });
       else out.push({ part: 'roles', detail: 'UNKNOWN badge, not used for permissions: ' + what, odd: true });
@@ -184,7 +183,7 @@ function probeRow(el) {
   else if (marked) out.push({ part: 'roles', detail: 'row marked subscribed (chat-history--subscribed) without a subscriber badge: counted as subscriber' });
   else if (subBadge) out.push({ part: 'roles', detail: 'subscriber badge, but the row is not marked subscribed (chat-history--subscribed)', odd: true });
   var t = el.querySelector('time, [datetime], [data-timestamp], [data-time], [class*="timestamp"]');
-  if (t) out.push({ part: 'time', detail: 'a time is on the row now: ' + t.tagName.toLowerCase() + ' ' + quote(t.className), odd: true });
+  if (t) out.push({ part: 'time', detail: 'a time is on the row now: ' + t.tagName.toLowerCase() + ' ' + VSCapture.quote(t.className), odd: true });
   else out.push({ part: 'time', detail: 'not on the row (the time the extension saw it is used)' });
   return out;
 }
@@ -199,6 +198,17 @@ var rumbleOpts = {
   // Rumble marks a message a moderator removed (and every message of a muted user) with this class.
   deleted: function (el) { return el.classList.contains('chat-history--row--deleted'); },
   settleMs: 350,
+  // for the chat bot: the chat of this page, its box and send button. Only the chat form is used, never the box for
+  // the comments under the video.
+  room: function () {
+    var popup = /^\/chat\/popup\/(\d+)/.exec(location.pathname);
+    return popup ? 'popup ' + popup[1] : location.pathname.replace(/^\//, '').split('-')[0].replace(/\.html$/, '');
+  },
+  compose: function () {
+    var form = document.getElementById('chat-message-form');
+    var box = form && form.elements.namedItem('message');
+    return box ? { input: box, button: form.elements.namedItem('send'), kind: 'field' } : null;
+  },
   extract: function (el) {
     var isEmote = rumbleOpts.isEmote || function () { return false; };
     var id = el.getAttribute('data-message-id') || '';

@@ -16,12 +16,16 @@
   <div class="line"><span class="muted" id="relayLabel">Relay</span><span id="relay">checking...</span></div>
   <div class="line"><span class="muted">Chat</span><span id="chat">-</span></div>
   <div class="muted" id="chatHint" style="font-size:11px;margin-bottom:4px"></div>
+  <div id="botBox" hidden>
+    <div class="muted">Chat bot writes in (untick chats that are not yours):</div>
+    <div id="botChats"></div>
+  </div>
   <div class="line"><span class="muted">Commands/Voices</span><span id="cmds">-</span></div>
   <div class="line"><span class="muted">Soundbites</span><span style="display:flex; align-items:center; gap:8px; text-align:right"><span id="sbinfo">-</span><button id="emClear" class="small" type="button" title="Opens the list in Settings. Nothing is cleared here." hidden>Clear</button></span></div>
   <div class="line"><span class="muted">Sent</span><span id="sent">0</span></div>
   <div class="status bad" id="err"></div>
   <div class="muted urlHead">OBS addresses (click to copy)</div>
-  <div class="urlRow" id="urlRow">
+  <div class="urlRow">
     <button class="urlBtn" data-which="global" title="Global address: every platform"><img src="icons/url-global.webp" alt="Global"><span class="chain" hidden></span></button>
     <button class="urlBtn" data-which="rumble" title="Rumble address"><img src="icons/url-rumble.webp" alt="Rumble"><span class="chain" hidden></span></button>
     <button class="urlBtn" data-which="youtube" title="YouTube address"><img src="icons/url-youtube.webp" alt="YouTube"><span class="chain" hidden></span></button>
@@ -35,6 +39,7 @@
   <div class="status" id="msg"></div>
   <div class="muted" style="font-size:11px;margin-top:8px">Free and open source (GPL-3.0-or-later)</div>
   <script src="lib/emoji.js"></script>
+  <script src="lib/bot.js"></script>
   <script src="lib/shared.js"></script>
   <script src="popup.js"></script>
 </body>

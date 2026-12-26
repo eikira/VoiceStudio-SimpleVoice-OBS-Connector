@@ -2,6 +2,26 @@
 
 Short overview of what changed. Versions before 0.0.5 were private test versions.
 
+## 0.5.4
+The extension can now write into your chat: **command replies**, **timed messages** and **shout-outs** (the chat bot). It types into your open chat page under the account you are logged in with; no platform key, no bot account. No new relay is needed; shout-outs for follows need SimpleVoice OBS 1.3.5.
+
+- **New: command replies** (*3. Commands and voices*, tab *Commands*): a viewer writes a command, the bot answers in the chat it came from. Up to 20 replies, each with up to three commands of up to 30 characters (spaces allowed, for example `!good morning`). *with !* unticked answers plain words, but only when the whole message is the command: "hello" gets the reply, "hello Mike" does not. Who may use it, and on which platforms.
+- **New: timed messages** (tab *Timed messages*): every 5 to 60 minutes or on their own interval, only after new chat lines and a quiet moment, at most so many per hour, in turn or random.
+- **New: shout-outs** (tab *Shout-outs*): your own line in the chat for a new follower, subscriber or gifter (`{count}` = how many subs were gifted). Subscriptions and gifts come from the chat (Rumble, YouTube, Twitch); follows from SimpleVoice OBS with the platform connected there. *Collect* (off to begin with) names everybody of a set number of seconds in one line. All are off until you tick them.
+- **Placeholders:** `{voices}` lists your voice commands, with or without commas (a long list goes out as several chats, never cutting a command; *Hide from {voices}* keeps a voice off the list). `{user}` is the viewer as a mention, `@name`, on every platform (`@{user}` gives no second "@"). At most 190 characters per chat.
+- **For each text:** keep it out of the chat overlay, speak it aloud with its own voice or the shared one of its tab (replies and timed messages each have one; each program keeps its own voices), *The voice says the @* (unticked: the voice leaves the "@" out, the chat always shows it), and **Send now** to try it.
+- **Which chats:** every open chat is ticked; untick the chats that are not yours (popup, or the two tabs).
+- **From a hidden tab:** the chat tab does not have to be in front. A locked send button is waited for, and a line that was not sent is tried again every second. *Keep your chat awake* on both tabs shows how to keep the chat site active in Chrome, Edge and Firefox.
+- **Spam guard** (section 6 is now *Behavior + Spam guard*): cooldowns per viewer and per command, a limit per minute and a repeat pause, counted per platform. The channel owner and the names in *Never slowed down by the spam guard* skip the cooldowns and the repeat pause; the limit per minute counts for everybody, also for shout-outs (a line over it waits).
+- **New:** *Read links in full* on every spoken text: the voice reads the address ("double u double u double u dot example dot org slash shop") instead of saying "link"; *Also read "https://"* adds the start.
+- **Changed:** the tab *Commands* is now *Voices*. The tabs are Voices, Add a voice, Commands, Timed messages, Shout-outs.
+- **Changed: 6. Behavior + Spamguard** holds every limit against spam, in tabs: General, Voices + Read all chat, Chat bot, Soundbites + Emojis, Names + words, Chat loader. Moved there: the cooldown and the waiting lines of Read all chat, the ignored names and blocked words, the soundbite waiting times, the emoji limits per message and per viewer, the Chatmaker's "Hide messages containing".
+- **Changed:** one list of **ignored names** for both programs and the whole extension; settings from before bring each program's list and the Chatmaker's "Hide these names" into it.
+- **Changed:** one **Chat loader** (6, with a link in section 3) checks the chat rows and lists the emotes of a stream at once; the two address boxes in sections 3 and 4 are gone.
+- **Changed:** sections 7 and 8 are **7. Updates + Backups**, with the tabs Backup export and Recovery import.
+
+**Tested by the owner:** replies on real YouTube and Rumble chats. **Not verified:** shout-outs on a real chat (a subscription, gift or follow on any platform); the chat bot on Twitch and Kick; the channel owner recognised through the relay on Twitch, YouTube and Kick; a hidden chat tab on a real chat (tried in Chrome, Edge and Firefox against a stand-in chat page: about half a second from command to reply; shout-outs and follows in Chrome only).
+
 ## 0.5.3
 - **Changed back:** the settings pages scroll as in 0.5.1. Version 0.5.2 had moved them into a fixed frame; the pages with a preview are unchanged.
 

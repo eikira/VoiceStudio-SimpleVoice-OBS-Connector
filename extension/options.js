@@ -3,6 +3,8 @@
   var S = window.VSShared;
   // Firefox or Chrome: a few help texts differ (see .ffOnly / .crOnly in ui.css).
   if (location.protocol === 'moz-extension:') document.documentElement.classList.add('ff');
+  var isEdge = /\bEdg\//.test(navigator.userAgent);
+  if (isEdge) document.documentElement.classList.add('edge');
   var $ = function (id) { return document.getElementById(id); };
   // The relay address as typed in the pairing section (or the default).
   function relayUrlValue() { return S.trimUrl($('relayUrl').value) || S.DEFAULTS.relayUrl; }
@@ -169,7 +171,15 @@
     del.addEventListener('click', function () { row.remove(); });
     test.addEventListener('click', function () { testRow(row, st); });
 
-    row.append(cmdWrap, voice.el, who, actions, st);
+    // ticked: {voices} in the chat bot's texts leaves this voice out; the voice itself works as before
+    var skip = document.createElement('label'), skipBox = document.createElement('input');
+    skip.className = 'unlist'; skip.title = 'Ticked: this voice is left out of {voices} (chat replies and timed messages). It still works.';
+    skipBox.type = 'checkbox'; skipBox.className = 'unlisted'; skipBox.checked = m.unlisted === true;
+    var skipText = document.createElement('span');
+    skipText.textContent = 'Hide from {voices}';
+    skip.append(skipBox, skipText);
+
+    row.append(cmdWrap, voice.el, who, skip, actions, st);
     $('mappings').appendChild(row);
     checkLength();
     return row;
@@ -193,12 +203,14 @@
       voice: row._voice.get(),
       voiceName: row._voice.getName(),
       model: row._model,
-      access: S.normalizeLevel(row.querySelector('select.who').value)
+      access: S.normalizeLevel(row.querySelector('select.who').value),
+      unlisted: row.querySelector('.unlisted').checked
     };
   }
 
   // ---- section 5: read all chat ------------------------------------------------------------
   var allVoicePicker = null, allNamePicker = null, poolSel = {}, poolNames = {};
+  var botPicker = null, botTimedPicker = null; // the shared voices of spoken chat replies, and of timed messages
   // The setups of both programs (sections 3 and 5). The one on the page is `shownEngine`; its values are read from the page.
   var profiles = {}, shownEngine = 'voicestudio';
 
@@ -252,7 +264,6 @@
     $('allSkipRepeatName').checked = cfg.allSkipRepeatName !== false;
     $('allIgnoreLinks').checked = cfg.allIgnoreLinks !== false;
     $('allIgnoreBang').checked = cfg.allIgnoreBang !== false;
-    $('ignoredNames').value = cfg.ignoredNames || '';
     $('blockedWords').value = cfg.blockedWords || '';
     $('allCooldown').value = cfg.allCooldownSec;
     $('maxQueue').value = cfg.maxQueue;
@@ -272,7 +283,6 @@
       allSkipRepeatName: $('allSkipRepeatName').checked,
       allIgnoreLinks: $('allIgnoreLinks').checked,
       allIgnoreBang: $('allIgnoreBang').checked,
-      ignoredNames: $('ignoredNames').value,
       blockedWords: $('blockedWords').value,
       allCooldownSec: Math.max(0, Math.min(3600, parseInt($('allCooldown').value, 10) || 0)),
       maxQueue: Math.max(1, Math.min(100, parseInt($('maxQueue').value, 10) || S.DEFAULTS.maxQueue))
@@ -293,7 +303,7 @@
     document.dispatchEvent(new Event('vs-engine'));
     checkVoiceUpload();
     // Soundbites only exist in SimpleVoice OBS: with VoiceStudio nothing in the section can be used.
-    $('sbSet').disabled = !sv;
+    $('sbSet').disabled = $('sbLimitSet').disabled = !sv;
     $('sbWhy').hidden = sv;
     document.querySelectorAll('.engName').forEach(function (el) { el.textContent = engName(); });
     if (changedByUser) {
@@ -321,12 +331,21 @@
       removeCommand: $('removeCommand').checked,
       maxChars: Math.max(10, Math.min(2000, parseInt($('maxChars').value, 10) || S.DEFAULTS.maxChars)),
       cooldownSec: Math.max(0, Math.min(3600, parseInt($('cooldown').value, 10) || 0)),
+      ignoredNames: $('ignoredNames').value,
+      namesV2: true, // the Chatmaker's own name list is merged into this one (S.withDefaults)
       updateCheck: $('updateCheck').checked
     }, collectReadAll());
+    cfg.bot = window.BotUI.collect();
+    cfg.botVoice = botPicker.get();
+    cfg.botVoiceName = botPicker.getName();
+    cfg.botTimedVoice = botTimedPicker.get();
+    cfg.botTimedVoiceName = botTimedPicker.getName();
     cfg.chat = window.ChatmakerUI.collect();
+    cfg.chat.s.ignore = ''; // merged into ignoredNames; the extension drops those names before the overlay sees them
     if (dvPicker) cfg.chat.dv = { on: $('dvOn').checked, voice: dvPicker.get(), voiceName: dvPicker.getName(), vol: parseFloat($('dvVol').value) || 1, order: $('dvOrder').value };
     cfg.profiles = {};
     S.ENGINES.forEach(function (e) { cfg.profiles[e] = e === cfg.engine ? S.profileOf(cfg) : profiles[e] || S.defaultProfile(); });
+    S.ENGINES.forEach(function (e) { delete cfg.profiles[e].ignoredNames; }); // one list for both programs now (6. Behavior + Spamguard)
     return cfg;
   }
 
@@ -342,6 +361,8 @@
       if (seen[m.command]) return 'Command !' + m.command + ' is listed twice.';
       seen[m.command] = true;
     }
+    var botProblem = window.VSBot.problem(cfg.bot, cfg.mappings.map(function (x) { return x.command; }));
+    if (botProblem) return botProblem + ' (3. Commands and voices)';
     if (cfg.readAll) {
       if (cfg.allVoiceMode === 'fixed' && !cfg.allVoice) return 'Read all chat: choose the fixed voice (section 5).';
       if (cfg.allVoiceMode !== 'fixed' && !cfg.allVoices.length) return 'Read all chat: tick at least one voice for the randomizer (section 5).';
@@ -473,7 +494,7 @@
   function voiceLocks(voice, engineOff) {
     document.body.classList.toggle('novoice', !voice);
     document.querySelectorAll('.needsVoice').forEach(function (f) { f.disabled = !voice; });
-    $('sbSet').disabled = curEngine() !== 'simplevoice' || !!engineOff;
+    $('sbSet').disabled = $('sbLimitSet').disabled = curEngine() !== 'simplevoice' || !!engineOff;
     if (!voice) paintNoVoice(!!engineOff);
   }
   // The box above the gray settings: why they are gray and what to do about it.
@@ -687,26 +708,28 @@
       spoken: Array.from('This is a test' + (m.command ? ' of the command !' + m.command : '') + '.').slice(0, cfg.maxChars).join('')
     };
     say('Sending...');
-    // The extension refuses to speak with a missing or too old relay: this test is refused too.
-    new Promise(function (resolve) {
+    sendTest(cfg, S.buildPayload(cfg, result, { user: 'settings', platform: 'settings' })).then(function (n) {
+      say(n > 0 ? 'Sent to OBS.' : 'Sent, but no OBS page is connected.', n > 0 ? 'good' : 'bad');
+    }).catch(function (e) { say('Failed: ' + e.message, 'bad'); });
+  }
+
+  // A test to the OBS page. The extension refuses to speak with a missing or too old relay: the test is refused too.
+  // Resolves to the number of OBS pages that got it; rejects with a reason a person can act on.
+  function sendTest(cfg, payload) {
+    return new Promise(function (resolve) {
       chrome.runtime.sendMessage({ type: 'relaycheck', force: true }, function (res) { void chrome.runtime.lastError; resolve(res && res.gate); });
     }).then(function (gate) {
       if (gate && gate.ok === false) throw new Error(S.relayGateMessage(gate));
       return relayFetch(S.trimUrl(cfg.relayUrl) + '/send?id=' + encodeURIComponent(cfg.overlayId), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(S.buildPayload(cfg, result, { user: 'settings', platform: 'settings' }))
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       }).catch(function () {
         throw new Error((curEngine() === 'simplevoice' ? 'SimpleVoice OBS is not reachable. Start it first' : 'The relay is not reachable. Start it first') + ' (download: ' + relayTextAddress() + ').');
       });
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (!r.ok || !d.ok) throw new Error(d.error || 'The relay refused the test (HTTP ' + r.status + ').');
-        if (d.listeners > 0) say('Sent to OBS.', 'good');
-        else say('Sent, but no OBS page is connected.', 'bad');
+        return d.listeners || 0;
       });
-    }).catch(function (e) {
-      say('Failed: ' + e.message, 'bad');
     });
   }
 
@@ -715,6 +738,7 @@
     var cfg = collect();
     var problem = validate(cfg);
     if (problem) { setStatus($('saveStatus'), problem, 'bad'); return Promise.resolve(false); }
+    cfg.bot = window.VSBot.sanitizeBot(cfg.bot, S.normalizeLevel);
     var patterns = [cfg.relayUrl];
     return ensurePermissions(patterns).then(function (granted) {
       if (!granted) {
@@ -738,6 +762,13 @@
     document.querySelectorAll('#mappings .row').forEach(function (r) { r.remove(); });
     (cfg.mappings.length ? cfg.mappings : [{ command: '', voice: '' }]).forEach(addRow);
     fillReadAll(cfg);
+    $('botVoice').textContent = '';
+    botPicker = Picker({ value: cfg.botVoice || '', fallbackName: cfg.botVoiceName || '', placeholder: 'voice name / profile ID', blankLabel: '- automatic -', source: function () { return voices; } });
+    $('botVoice').appendChild(botPicker.el);
+    $('botTimedVoice').textContent = '';
+    botTimedPicker = Picker({ value: cfg.botTimedVoice || '', fallbackName: cfg.botTimedVoiceName || '', placeholder: 'voice name / profile ID', blankLabel: '- automatic -', source: function () { return voices; } });
+    $('botTimedVoice').appendChild(botTimedPicker.el);
+    if (window.BotUI && window.BotUI.engineChanged) window.BotUI.engineChanged();
     syncWho();
   }
 
@@ -753,8 +784,10 @@
     $('removeCommand').checked = cfg.removeCommand;
     $('maxChars').value = cfg.maxChars;
     $('cooldown').value = cfg.cooldownSec;
+    $('ignoredNames').value = cfg.ignoredNames || '';
     $('updateCheck').checked = cfg.updateCheck !== false;
     fillProfile(cfg);
+    window.BotUI.fill(cfg.bot);
     window.ChatmakerUI.fill(cfg.chat);
     fillDonationVoice(cfg.chat && cfg.chat.dv);
     applyEngine(false);
@@ -778,7 +811,7 @@
   // ---- backup: export / import ------------------------------------------------------------
   function exportSettings() {
     chrome.storage.local.get('config').then(function (res) {
-      var cfg = Object.assign({}, S.DEFAULTS, res.config || {});
+      var cfg = S.withDefaults(res.config);
       if (!cfg.overlayId) cfg.overlayId = overlayId;
       var doc = S.buildExport(cfg, chrome.runtime.getManifest().version);
       var blob = new Blob([JSON.stringify(doc, null, 2) + '\n'], { type: 'application/json' });
@@ -800,21 +833,21 @@
 
   function importSettings(file) {
     if (!file) return;
-    if (file.size > S.MAX_IMPORT_BYTES) { setStatus($('backupStatus'), 'The file is too big to be a settings file.', 'bad'); return; }
+    if (file.size > S.MAX_IMPORT_BYTES) { setStatus($('importStatus'), 'The file is too big to be a settings file.', 'bad'); return; }
     file.text().then(function (text) {
       var r = S.parseImport(text, overlayId);
-      if (!r.ok) { setStatus($('backupStatus'), r.error, 'bad'); return; }
+      if (!r.ok) { setStatus($('importStatus'), r.error, 'bad'); return; }
       fillForm(r.config);
       var n = r.config.profiles.voicestudio.mappings.length + r.config.profiles.simplevoice.mappings.length;
       var notes = r.warnings.length ? ' Notes: ' + r.warnings.join(' ') : '';
       // An import is a restore: it is saved right away (a settings page that is only filled in does nothing, because
       // the extension reads the saved settings). If something in the file is not valid, it stays on the page unsaved.
       return save().then(function (saved) {
-        if (saved) setStatus($('backupStatus'), 'Imported and saved: ' + n + ' command(s) (both programs). Click "Load voices" in section 3 to refresh the voice lists.' + notes, r.warnings.length ? 'muted' : 'good');
-        else setStatus($('backupStatus'), 'Loaded ' + n + ' command(s) from the file, but they are NOT saved yet: see the message at the bottom, fix it and click Save.' + notes, 'bad');
+        if (saved) setStatus($('importStatus'), 'Imported and saved: ' + n + ' command(s) (both programs). Click "Load voices" in section 3 to refresh the voice lists.' + notes, r.warnings.length ? 'muted' : 'good');
+        else setStatus($('importStatus'), 'Loaded ' + n + ' command(s) from the file, but they are NOT saved yet: see the message at the bottom, fix it and click Save.' + notes, 'bad');
       });
     }, function () {
-      setStatus($('backupStatus'), 'The file could not be read.', 'bad');
+      setStatus($('importStatus'), 'The file could not be read.', 'bad');
     });
   }
 
@@ -913,24 +946,10 @@
       setStatus(st, 'Sending...', 'muted');
       withRelay(function () {
         var cfg = collect();
-        // The extension refuses to speak with a missing or too old relay: the test is refused too.
-        return new Promise(function (resolve) {
-          chrome.runtime.sendMessage({ type: 'relaycheck', force: true }, function (res) { void chrome.runtime.lastError; resolve(res && res.gate); });
-        }).then(function (gate) {
-          if (gate && gate.ok === false) throw new Error(S.relayGateMessage(gate));
-          var first = (cfg.mappings || []).find(function (m) { return m.voice; });
-          var voice = cfg.allVoice || (first && first.voice) || 'default';
-          return relayFetch(S.trimUrl(cfg.relayUrl) + '/send?id=' + encodeURIComponent(cfg.overlayId), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(S.buildChatPayload(cfg, ':' + n + ':', voice, { user: 'settings', platform: 'settings' }, false))
-          });
-        }).then(function (r) {
-          return r.json().catch(function () { return {}; }).then(function (d) {
-            if (!r.ok || !d.ok) throw new Error(d.error || 'The relay refused the test (HTTP ' + r.status + ').');
-            if (d.listeners > 0) setStatus(st, 'Sent to OBS.', 'good');
-            else setStatus(st, 'Sent, but no OBS page is connected.', 'bad');
-          });
+        var first = (cfg.mappings || []).find(function (m) { return m.voice; });
+        var voice = cfg.allVoice || (first && first.voice) || 'default';
+        return sendTest(cfg, S.buildChatPayload(cfg, ':' + n + ':', voice, { user: 'settings', platform: 'settings' }, false)).then(function (k) {
+          setStatus(st, k > 0 ? 'Sent to OBS.' : 'Sent, but no OBS page is connected.', k > 0 ? 'good' : 'bad');
         });
       }, st);
     });
@@ -1123,132 +1142,113 @@
     $('emoteBtn').setAttribute('aria-expanded', String(!list.hidden));
   });
 
-  // The address in the box: what it is and the page to read. Shows why when nothing can be read.
-  function emoteSourceOrExplain() {
-    var src = S.emoteSource($('chatUrl').value);
-    chosenEmote = null;
-    $('emoteBtn').textContent = 'Choose an emote';
-    $('emotePick').hidden = true;
-    var st = $('emoteStatus');
-    if (src.platform === 'twitch') { setStatus(st, 'Twitch only gives its emote list to apps with a Twitch login, so it cannot be read here. Type the emote name below.', 'muted'); return null; }
-    if (src.platform === 'kick') { setStatus(st, 'Kick gives no emote list that the extension can read. Type the emote name below.', 'muted'); return null; }
-    if (!src.url) { setStatus(st, 'Paste the full address of the stream or of its chat popout (Rumble or YouTube), or type the emote name below.', 'bad'); return null; }
-    return src;
-  }
   function parseFor(platform, html) { return platform === 'youtube' ? S.parseYouTubeEmoji(html) : S.parseEmoteGroups(html); }
 
-  $('loadEmotes').addEventListener('click', function () {
-    var src = emoteSourceOrExplain();
-    if (!src) return;
-    setStatus($('emoteStatus'), 'Reading the chat page...', 'muted');
-    fetch(src.url, { credentials: 'include', cache: 'no-store' }).then(function (res) {
-      if (!res.ok) throw new Error('The site answered ' + res.status);
-      return res.text();
-    }).then(function (html) {
-      var r = parseFor(src.platform, html);
-      if (r.error) throw new Error(r.error);
-      emotesFromGroups(r.groups);
-    }).catch(function (e) {
-      setStatus($('emoteStatus'), 'Could not read the emotes (' + (e && e.message ? e.message : 'no answer') + '). Make sure it is the full, correct address of the stream or of its chat popout. If the site refuses (a security check), click "Open in a tab": the address opens in a tab where you can pass the check, and the emotes are read from there. You can always type the emote name below.', 'bad');
-    });
-  });
-
-  // "Open in a tab": the address is opened as a normal page (Rumble's security check, if any, is passed there by the
-  // person), and the Rumble page reader that runs in it sends the emote list back. Works when a plain request is refused.
-  var emoteWait = null;
+  // The emote picker of 4. Soundbites + Emojis, filled by the chat loader. Says how many there are.
   function emotesFromGroups(groups) {
+    chosenEmote = null;
+    $('emoteBtn').textContent = 'Choose an emote';
     var named = groups.filter(function (g) { return !g.sitewide; }).map(function (g) { return g.channel; });
-    $('emoteChannel').textContent = named.length ? named.join(', ') : '(no channel name on this page)';
+    var channel = named.length ? named.join(', ') : '(no channel name on this page)';
+    $('emoteChannel').textContent = channel;
     showEmotes(groups);
     $('emotePick').hidden = false;
-    var n = groups.reduce(function (a, g) { return a + g.emotes.length; }, 0);
-    setStatus($('emoteStatus'), n + ' emotes found. Check that the channel name is the one you meant.', 'good');
+    var n = groups.reduce(function (sum, g) { return sum + g.emotes.length; }, 0);
+    setStatus($('emoteStatus'), n + ' emotes of ' + channel + ' to choose from.', 'good');
+    setStatus($('loaderEmotes'), 'Emotes: ' + n + ' of ' + channel + '. Check that it is the channel you meant; pick them in 4. Soundbites + Emojis.', 'good');
   }
-  $('openEmotes').addEventListener('click', function () {
-    var src = emoteSourceOrExplain();
-    if (!src) return;
-    if (emoteWait) { clearTimeout(emoteWait.timer); emoteWait = null; }
-    var started = Date.now();
-    chrome.tabs.create({ url: src.url, active: true }).then(function (tab) {
-      setStatus($('emoteStatus'), 'A tab was opened. If the site asks you to confirm that you are human, do it there. The emotes are read as soon as the chat page has loaded; the tab closes by itself then.', 'muted');
-      emoteWait = { tab: tab.id, started: started, timer: setTimeout(function () {
-        emoteWait = null;
-        setStatus($('emoteStatus'), 'Nothing arrived yet. Finish the check in the tab, or make sure the address is the full, correct stream or chat popout address (on YouTube, members-only emoji only show when you are signed in). Then click "Open in a tab" again.', 'bad');
-      }, 120000) };
-    }).catch(function (e) { setStatus($('emoteStatus'), 'Could not open a tab: ' + (e && e.message ? e.message : 'no answer'), 'bad'); });
-  });
-  chrome.storage.onChanged.addListener(function (changes, area) {
-    var c = area === 'local' && changes.emoteList && changes.emoteList.newValue;
-    if (!c || !emoteWait || c.tab !== emoteWait.tab || c.at < emoteWait.started) return;
-    clearTimeout(emoteWait.timer);
-    var tab = emoteWait.tab;
-    emoteWait = null;
-    emotesFromGroups(c.groups);
-    chrome.tabs.remove(tab).catch(function () {});
-  });
 
-  // ---- Commands > Chat structure loader: is the name, the message and the roles still where the readers look? ----
-  // It never changes permissions: the roles stay as the code knows them. "Load" can only check Rumble (its page
-  // source holds the script that draws the rows); "Open in a tab" checks the real rows on every platform.
+  // ---- the chat loader (6. Behavior + Spamguard, tab Chat loader): one address for both checks ----
+  // How the chat rows are built (for every chat reader; it never changes permissions) and the emotes of the channel
+  // (for the soundbites). "Load" reads the page source: emotes of Rumble and YouTube, rows of Rumble only (its page
+  // script names the row parts). "Open in a tab" opens the page; its chat reader sends both back and the tab closes.
   var PART_NAMES = { name: 'name', message: 'message', roles: 'roles', time: 'time', row: 'rows' };
-  function structSourceOrExplain() {
-    var src = S.chatSource($('structUrl').value);
-    if (!src.url) { setStatus($('structStatus'), 'Paste the full address of the stream or of its chat popout (Rumble, YouTube, Twitch or Kick).', 'bad'); return null; }
-    return src;
+  var NO_EMOTES = {
+    twitch: 'Emotes: Twitch only gives its emote list to apps with a Twitch login. Type the emote name in section 4.',
+    kick: 'Emotes: Kick gives no emote list that the extension can read. Type the emote name in section 4.'
+  };
+  var loaderWait = null;
+  function loaderSource() {
+    var src = S.chatSource($('loaderUrl').value);
+    ['loaderStatus', 'structStatus', 'loaderEmotes'].forEach(function (id) { setStatus($(id), ''); });
+    if (!src.url) setStatus($('loaderStatus'), 'Paste the full address of the stream or of its chat popout (Rumble, YouTube, Twitch or Kick).', 'bad');
+    return src.url ? src : null;
   }
-  $('structLoad').addEventListener('click', function () {
-    var src = structSourceOrExplain();
-    if (!src) return;
-    if (src.platform !== 'rumble') { setStatus($('structStatus'), 'The page source of ' + src.platform + ' does not show how chat rows are built. Click "Open in a tab".', 'muted'); return; }
-    setStatus($('structStatus'), 'Reading the chat page...', 'muted');
-    fetch(src.url, { credentials: 'include', cache: 'no-store' }).then(function (res) {
-      if (!res.ok) throw new Error('The site answered ' + res.status);
-      return res.text();
-    }).then(function (html) {
-      var r = S.structSourceCheck(src.platform, html);
-      if (!r.found.length) throw new Error('no chat on this page');
-      if (!r.missing.length) setStatus($('structStatus'), 'Rumble: the page still builds chat rows with the name, the message and the roles where the extension reads them. For the real rows, click "Open in a tab".', 'good');
-      else setStatus($('structStatus'), 'Rumble: not found in the page: ' + r.missing.map(function (m) { return m.mark; }).join(', ') + '. Rumble may have changed its chat. Click "Open in a tab" to check the real rows.', 'bad');
-    }).catch(function (e) {
-      setStatus($('structStatus'), 'Could not read the chat page (' + (e && e.message ? e.message : 'no answer') + '). Make sure it is the full, correct address. If the site refuses (a security check), click "Open in a tab".', 'bad');
-    });
-  });
-  var structWait = null;
+  function failText(e) { return e && e.message ? e.message : 'no answer'; }
+  function structFromSource(html) {
+    var r = S.structSourceCheck('rumble', html);
+    if (!r.found.length) return setStatus($('structStatus'), 'Chat rows: no chat on this page. Click "Open in a tab".', 'bad');
+    if (!r.missing.length) setStatus($('structStatus'), 'Chat rows: the page still builds them with the name, the message and the roles where the extension reads them. For the real rows, click "Open in a tab".', 'good');
+    else setStatus($('structStatus'), 'Chat rows: not found in the page: ' + r.missing.map(function (m) { return m.mark; }).join(', ') + '. Rumble may have changed its chat. Click "Open in a tab" to check the real rows.', 'bad');
+  }
   function structSummary(c) {
     var by = {};
     c.items.forEach(function (it) { (by[it.part] = by[it.part] || []).push(it); });
     var odd = c.items.filter(function (it) { return it.odd; });
     var parts = ['name', 'message', 'roles', 'time'].map(function (p) {
       var list = by[p] || [];
-      if (!list.length) return PART_NAMES[p] + ' not checked';
-      return PART_NAMES[p] + (list.some(function (it) { return it.odd; }) ? ' UNEXPECTED' : ' ok');
+      return PART_NAMES[p] + (!list.length ? ' not checked' : list.some(function (it) { return it.odd; }) ? ' UNEXPECTED' : ' ok');
     });
-    var text = c.platform + ', ' + c.rows + ' rows: ' + parts.join(', ') + '.';
+    var text = 'Chat rows: ' + c.platform + ', ' + c.rows + ' rows: ' + parts.join(', ') + '.';
     if (odd.length) text += ' Unexpected: ' + odd.slice(0, 3).map(function (it) { return it.detail; }).join('; ') + (odd.length > 3 ? ' (and ' + (odd.length - 3) + ' more; switch on the structure logger in Debug to keep them all).' : '.');
     else text += ' Everything is where the extension expects it.';
     setStatus($('structStatus'), text, odd.length ? 'bad' : 'good');
   }
-  $('structOpen').addEventListener('click', function () {
-    var src = structSourceOrExplain();
+  $('loaderLoad').addEventListener('click', function () {
+    var src = loaderSource();
     if (!src) return;
-    if (structWait) { clearTimeout(structWait.timer); structWait = null; }
+    if (NO_EMOTES[src.platform]) {
+      setStatus($('loaderEmotes'), NO_EMOTES[src.platform], 'muted');
+      setStatus($('structStatus'), 'Chat rows: the page source of ' + src.platform + ' does not show them. Click "Open in a tab".', 'muted');
+      return;
+    }
+    setStatus($('loaderStatus'), 'Reading the chat page...', 'muted');
+    fetch(src.url, { credentials: 'include', cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('The site answered ' + res.status);
+      return res.text();
+    }).then(function (html) {
+      setStatus($('loaderStatus'), '');
+      var r = parseFor(src.platform, html);
+      if (r.error) setStatus($('loaderEmotes'), 'Emotes: ' + r.error, 'bad'); else emotesFromGroups(r.groups);
+      if (src.platform === 'rumble') structFromSource(html);
+      else setStatus($('structStatus'), 'Chat rows: the page source of YouTube does not show them. Click "Open in a tab".', 'muted');
+    }).catch(function (e) {
+      setStatus($('loaderStatus'), 'Could not read the chat page (' + failText(e) + '). Make sure it is the full, correct address of the stream or of its chat popout. If the site refuses (a security check), click "Open in a tab". You can always type an emote name in section 4.', 'bad');
+    });
+  });
+  $('loaderOpen').addEventListener('click', function () {
+    var src = loaderSource();
+    if (!src) return;
+    if (loaderWait) clearTimeout(loaderWait.timer);
+    if (NO_EMOTES[src.platform]) setStatus($('loaderEmotes'), NO_EMOTES[src.platform], 'muted');
     var started = Date.now();
     chrome.tabs.create({ url: src.url, active: true }).then(function (tab) {
-      setStatus($('structStatus'), 'A tab was opened. If the site asks you to confirm that you are human, do it there. The rows are checked once the chat has shown some messages (about 20 seconds); the tab closes by itself then.', 'muted');
-      structWait = { tab: tab.id, started: started, timer: setTimeout(function () {
-        structWait = null;
-        setStatus($('structStatus'), 'Nothing arrived yet. The chat needs to show some messages, so the stream must be live or have a chat replay. Finish any check in the tab, then click "Open in a tab" again.', 'bad');
+      setStatus($('loaderStatus'), 'A tab was opened. If the site asks you to confirm that you are human, do it there. The rows are checked once the chat has shown some messages (about 20 seconds); the tab closes by itself then.', 'muted');
+      loaderWait = { tab: tab.id, started: started, platform: src.platform, emotes: !NO_EMOTES[src.platform], rows: true, timer: setTimeout(function () {
+        loaderWait = null;
+        setStatus($('loaderStatus'), 'Not everything arrived. The chat needs to show some messages, so the stream must be live or have a chat replay; on YouTube, members-only emoji only show when you are signed in. Finish any check in the tab, then click "Open in a tab" again.', 'bad');
       }, 180000) };
-    }).catch(function (e) { setStatus($('structStatus'), 'Could not open a tab: ' + (e && e.message ? e.message : 'no answer'), 'bad'); });
+    }).catch(function (e) { setStatus($('loaderStatus'), 'Could not open a tab: ' + failText(e), 'bad'); });
   });
+  function loaderDone(w) {
+    clearTimeout(w.timer);
+    loaderWait = null;
+    if (w.emotes) setStatus($('loaderEmotes'), 'Emotes: the page sent no emote list' + (w.platform === 'youtube' ? ' (on YouTube only channels with their own emoji have one).' : '.'), 'muted');
+    setStatus($('loaderStatus'), 'Done; the tab was closed.', 'good');
+    chrome.tabs.remove(w.tab).catch(function () {});
+  }
+  // what the opened tab sends back: the emote list and the rows. The tab closes once both are there, or 10 s after
+  // the rows when no emote list came (a page without emotes sends none)
   chrome.storage.onChanged.addListener(function (changes, area) {
-    var c = area === 'local' && changes.structCheck && changes.structCheck.newValue;
-    if (!c || !structWait || c.tab !== structWait.tab || c.at < structWait.started) return;
-    clearTimeout(structWait.timer);
-    var tab = structWait.tab;
-    structWait = null;
-    structSummary(c);
-    chrome.tabs.remove(tab).catch(function () {});
+    var w = loaderWait;
+    if (area !== 'local' || !w) return;
+    var list = changes.emoteList && changes.emoteList.newValue, rows = changes.structCheck && changes.structCheck.newValue;
+    if (list && list.tab === w.tab && list.at >= w.started) { w.emotes = false; emotesFromGroups(list.groups); }
+    if (rows && rows.tab === w.tab && rows.at >= w.started && w.rows) {
+      w.rows = false; structSummary(rows);
+      if (w.emotes) { clearTimeout(w.timer); w.timer = setTimeout(function () { if (loaderWait === w) loaderDone(w); }, 10000); }
+    }
+    if (!w.emotes && !w.rows) loaderDone(w);
   });
 
   $('sbAdd').addEventListener('click', function () {
@@ -1386,7 +1386,7 @@
     load();
   })();
 
-  // ---- left menu and tabs: one page per section, the address (#commands, #commands/loader) says where we are ----
+  // ---- left menu and tabs: one page per section, the address (#commands, #behavior/loader) says where we are ----
   (function () {
     var pages = Array.prototype.slice.call(document.querySelectorAll('section.page'));
     var links = Array.prototype.slice.call(document.querySelectorAll('#side a.nav'));
@@ -1394,7 +1394,7 @@
       var page = document.getElementById(pageId) || pages[0];
       pages.forEach(function (p) { p.hidden = p !== page; });
       links.forEach(function (a) { a.classList.toggle('cur', a.dataset.page === page.id); });
-      var tabs = Array.prototype.slice.call(page.querySelectorAll(':scope > .tabs a, :scope .cmLeft > .tabs a'));
+      var tabs = Array.prototype.slice.call(page.querySelectorAll(':scope > .tabs a[data-tab], :scope .cmLeft > .tabs a[data-tab]'));
       var panes = Array.prototype.slice.call(page.querySelectorAll('[data-pane]'));
       var want = tabs.filter(function (a) { return a.dataset.tab === tab && a.offsetParent !== null; })[0]
         || tabs.filter(function (a) { return a.classList.contains('on') && a.offsetParent !== null; })[0]
@@ -1416,7 +1416,7 @@
       var h = location.hash.replace(/^#/, '').split('/');
       show(h[0] || 'pairing', h[1] || '');
     }
-    document.querySelectorAll('.tabs a').forEach(function (a) {
+    document.querySelectorAll('.tabs a[data-tab]').forEach(function (a) {
       a.addEventListener('click', function (e) {
         e.preventDefault();
         location.hash = a.closest('section.page').id + '/' + a.dataset.tab;
@@ -1431,7 +1431,7 @@
   // ---- startup ----------------------------------------------------------------------------
   function load() {
     chrome.storage.local.get('config').then(function (res) {
-      var cfg = Object.assign({}, S.DEFAULTS, res.config || {});
+      var cfg = S.withDefaults(res.config);
       var fresh = !cfg.overlayId;
       if (fresh) cfg.overlayId = S.randomId();
       chrome.storage.local.get('obsUrls').then(function (o) {
@@ -1448,8 +1448,13 @@
     });
   }
 
-  $('version').textContent = chrome.runtime.getManifest().version;
+  $('version').textContent = chrome.runtime.getManifest().version_name || chrome.runtime.getManifest().version;
   window.CreditsUI.init({ relayUrl: relayUrlValue });
+  window.BotUI.init({
+    mappings: function () { return Array.prototype.map.call(document.querySelectorAll('#mappings .row'), readRow); },
+    engine: function () { return shownEngine; },
+    picker: function (o) { return Picker(Object.assign({ source: function () { return voices; } }, o)); }
+  });
   window.EmojiUI.init({ relayUrl: relayUrlValue, status: function (t, kind) { setStatus($('urlStatus'), t, kind); } });
   window.ChatmakerUI.init({ relayUrl: relayUrlValue, status: function (t, kind) { setStatus($('urlStatus'), t, kind); }, save: function () { return save(); }, saveStatus: function (t, kind) { setStatus($('saveStatus'), t, kind); } });
   $('dvVol').addEventListener('input', function () { $('dvVolOut').textContent = $('dvVol').value + 'x'; });
@@ -1615,6 +1620,13 @@
       setStatus($('whereStatus'), 'Opened. Look for "Source" on that page.', 'good');
     }, function () {
       setStatus($('whereStatus'), 'Chrome did not open it. Type chrome://extensions in the address bar and click Details on this extension.', 'bad');
+    });
+  });
+  // the browser's own page with the list of sites that stay active (Chrome and Edge name it differently)
+  document.querySelectorAll('.openPerf').forEach(function (b) {
+    var url = isEdge ? 'edge://settings/system' : 'chrome://settings/performance';
+    b.addEventListener('click', function () {
+      chrome.tabs.create({ url: url }).catch(function () { b.textContent = 'Not opened. Type ' + url + ' in the address bar.'; });
     });
   });
   $('extId').textContent = chrome.runtime.id;

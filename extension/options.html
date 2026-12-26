@@ -18,9 +18,8 @@
   <a class="nav" href="#commands" data-page="commands">3. Commands and voices</a>
   <a class="nav" href="#soundbites" data-page="soundbites">4. Soundbites + Emojis</a>
   <a class="nav" href="#readall" data-page="readall">5. Read all chat</a>
-  <a class="nav" href="#behavior" data-page="behavior">6. Behavior</a>
-  <a class="nav" href="#updates" data-page="updates">7. Updates</a>
-  <a class="nav" href="#backup" data-page="backup">8. Backup</a>
+  <a class="nav" href="#behavior" data-page="behavior">6. Behavior + Spamguard</a>
+  <a class="nav" href="#updates" data-page="updates">7. Updates + Backups</a>
   <a class="nav" href="#debug" data-page="debug">Debug</a>
   <div class="spacer"></div>
   <button type="button" id="theme"></button>
@@ -147,7 +146,7 @@
 </section>
 <section class="page" id="commands" hidden>
   <div class="head"><div><h1>3. Commands and voices</h1></div></div>
-  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="cmds">Commands</a><a href="#" role="tab" data-tab="addvoice">Add a voice</a><a href="#" role="tab" class="svOnly " data-tab="loader">Chat structure loader</a></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="cmds">Voices</a><a href="#" role="tab" data-tab="addvoice">Add a voice</a><a href="#" role="tab" data-tab="replies">Commands</a><a href="#" role="tab" data-tab="timed">Timed messages</a><a href="#" role="tab" data-tab="shout">Shout-outs</a><a href="#behavior/loader" class="tabLink" title="One loader for the whole extension: 6. Behavior + Spamguard, tab Chat loader">Chat loader &#8599;</a></div>
   <div class="pane " data-pane="cmds">
     <div class="noVoice"></div>
     <fieldset class="needsVoice">
@@ -165,10 +164,10 @@
     <p class="note" style="margin-top:0">Commands: max <b>8 characters</b>. A <b>!</b> is added in front automatically.</p>
     <p class="note" style="margin-top:0"><b><span class="engName">VoiceStudio</span> must be running</b> to load voices<span class="vsOnly"> and models</span>.</p>
     <div class="mappings" id="mappings">
-      <div class="head"><span>Command</span><span>Voice</span><span>Who may use it</span><span></span></div>
+      <div class="head"><span>Command</span><span>Voice</span><span>Who may use it</span><span title="Ticked: this voice is left out of {voices} (chat replies and timed messages). It still works.">Hide from {voices}</span><span></span></div>
     </div>
     <div class="toolbar">
-      <button id="addRow">+ Add command</button>
+      <button id="addRow">+ Add voice command</button>
       <button id="loadVoices">Load voices from <span class="engName">VoiceStudio</span></button>
       <button id="addAllVoices">Add all loaded voices as commands</button>
     </div>
@@ -200,16 +199,70 @@
     
     </fieldset>
   </div>
-  <div class="pane svOnly" hidden data-pane="loader">
-    <label for="structUrl">Chat structure loader: stream or chat address</label>
-    <div class="row-line"><input type="text" id="structUrl" placeholder="https://rumble.com/chat/popup/...  or  https://www.youtube.com/watch?v=..." spellcheck="false"><button id="structLoad">Load</button><button id="structOpen" title="Opens the address in a new tab and checks the chat rows in it. Use this when Load cannot check the page, or the site shows a security check.">Open in a tab</button></div>
-    <details class="info"><summary>Info</summary><div class="lines"><div>Checks that the chat page still shows the <b>name</b>, the <b>message</b> and the <b>roles</b> where the extension reads them, and whether a time is on the rows.</div><div><b>Load</b> reads the page source (Rumble only: the rows themselves are drawn later by the page). <b>Open in a tab</b> watches the real chat rows; the tab closes by itself.</div><div>Who may use a voice or a soundbite is never changed by this: the roles stay as the extension knows them. Anything unexpected is reported here and, when switched on, kept by the structure logger (Debug).</div></div></details>
-    <div class="status" id="structStatus"></div>
+  <div class="pane" hidden data-pane="replies">
+    <p class="botOpen"><b>The chat page must stay open.</b> The bot writes only while your chat page of that platform is open in this browser and you are logged in there. Close the page and nothing is written.</p>
+    <div class="botChats"></div>
+    <p class="note">A viewer writes the command, the bot answers in the chat. One reply can have up to three commands, each up to 30 characters; spaces are fine. At most 190 characters per chat.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div><b>{voices}</b> = your voice list. <b>{user}</b> = the viewer's name.</div><div><b>with !</b> off: only a message that is nothing but the command gets the reply. "hello" does, "hello Mike" does not.</div><div><b>Send now</b> posts into your ticked chats.</div><div>Ignored names get no answer. Limits: <b>6. Behavior + Spamguard</b>.</div><div>A command with ! may not be the same as a voice command.</div></div></details>
+    <details class="info"><summary>Keep your chat awake</summary>
+      <ol class="guide crOnly notEdge"><li><button type="button" class="small openPerf">Open the Performance settings</button></li><li>At <b>Always keep these sites active</b> click <b>Add</b>.</li><li>On <b>Add sites manually</b> type your chat site, for example <code>rumble.com</code>, and click <b>Add</b>.</li></ol>
+      <ol class="guide crOnly edgeOnly"><li><button type="button" class="small openPerf">Open the System and performance settings</button></li><li>At <b>Never put these sites to sleep</b> click <b>Add</b>.</li><li>Type your chat site, for example <code>[*.]rumble.com</code>, and click <b>Add</b>.</li></ol>
+      <ol class="guide ffOnly"><li>Paste <code class="cp">about:config</code> in the address bar and accept the warning.</li><li>Search <code class="cp">browser.tabs.unloadOnLowMemory</code>.</li><li>Switch it to <b>false</b>. (It counts for all tabs.)</li></ol>
+    </details>
+    <div class="status" id="botReplyState"></div>
+    <div id="botReplies"></div>
+    <div class="toolbar"><button type="button" id="botAddReply">+ Add command</button></div>
+    <fieldset class="needsVoice">
+      <label>Shared voice for spoken replies</label>
+      <div id="botVoice"></div>
+      <p class="note">Used where a reply has no voice of its own. Left empty: the fixed voice of "Read all chat", else the first voice command.</p>
+    </fieldset>
+  </div>
+  <div class="pane" hidden data-pane="timed">
+    <p class="botOpen"><b>The chat page must stay open.</b> The bot writes only while your chat page of that platform is open in this browser and you are logged in there. Close the page and nothing is written.</p>
+    <div class="botChats"></div>
+    <label class="inline"><input type="checkbox" id="botTimedOn"> Timed messages on</label>
+    <div class="status" id="botTimedState"></div>
+    <div class="botGrid">
+      <label for="botEvery">A message every (minutes, 5 to 60)</label><input type="number" id="botEvery" min="5" max="60" step="1">
+      <label for="botQuiet">Only when the chat was quiet for (seconds)</label><input type="number" id="botQuiet" min="0" max="600" step="1">
+      <label for="botLines">Only after this many new chat lines</label><input type="number" id="botLines" min="0" max="100" step="1">
+      <label for="botStart">First message this long after the chat is open (minutes)</label><input type="number" id="botStart" min="0" max="60" step="1">
+      <label for="botPerHour">At most this many per hour</label><input type="number" id="botPerHour" min="1" max="30" step="1">
+      <label for="botOrder">Order of the messages</label><select id="botOrder"><option value="list">as in the list</option><option value="random">random</option></select>
+    </div>
+    <label class="inline"><input type="checkbox" id="botSkipOwn"> Wait while the last chat line is the bot's own</label>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Messages take turns; one with its own interval runs separately.</div><div>One timer per platform, restarted when you save timed settings.</div><div>0 switches "quiet" or "new chat lines" off.</div><div>Nothing is written while you are typing.</div><div>In a hidden, silent chat a message can be a minute late.</div></div></details>
+    <details class="info"><summary>Keep your chat awake</summary>
+      <ol class="guide crOnly notEdge"><li><button type="button" class="small openPerf">Open the Performance settings</button></li><li>At <b>Always keep these sites active</b> click <b>Add</b>.</li><li>On <b>Add sites manually</b> type your chat site, for example <code>rumble.com</code>, and click <b>Add</b>.</li></ol>
+      <ol class="guide crOnly edgeOnly"><li><button type="button" class="small openPerf">Open the System and performance settings</button></li><li>At <b>Never put these sites to sleep</b> click <b>Add</b>.</li><li>Type your chat site, for example <code>[*.]rumble.com</code>, and click <b>Add</b>.</li></ol>
+      <ol class="guide ffOnly"><li>Paste <code class="cp">about:config</code> in the address bar and accept the warning.</li><li>Search <code class="cp">browser.tabs.unloadOnLowMemory</code>.</li><li>Switch it to <b>false</b>. (It counts for all tabs.)</li></ol>
+    </details>
+    <div id="botTimedItems"></div>
+    <div class="toolbar"><button type="button" id="botAddTimed">+ Add message</button></div>
+    <fieldset class="needsVoice">
+      <label>Shared voice for spoken timed messages</label>
+      <div id="botTimedVoice"></div>
+      <p class="note">Used where a message has no voice of its own. Left empty: the fixed voice of "Read all chat", else the first voice command.</p>
+    </fieldset>
+  </div>
+  <div class="pane" hidden data-pane="shout">
+    <p class="botOpen"><b>The chat page must stay open.</b> The bot writes only while your chat page of that platform is open in this browser and you are logged in there. Close the page and nothing is written.</p>
+    <div class="botChats"></div>
+    <p class="note">Your own line in the chat for a new follower, subscriber or gifter. All are off until you tick <b>On</b> and click Save.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div><b>{user}</b> = the name, as a mention (@name). <b>{count}</b> = how many subs were gifted.</div><div><b>Collect</b> off: one line each. On: one line names everybody of that time.</div><div>Shout-outs count for the limit per minute (6. Behavior + Spamguard); a line over it waits, it is not dropped.</div><div>Follows need SimpleVoice OBS 1.3.5 or newer with the platform connected there.</div></div></details>
+    <details class="info"><summary>Keep your chat awake</summary>
+      <ol class="guide crOnly notEdge"><li><button type="button" class="small openPerf">Open the Performance settings</button></li><li>At <b>Always keep these sites active</b> click <b>Add</b>.</li><li>On <b>Add sites manually</b> type your chat site, for example <code>rumble.com</code>, and click <b>Add</b>.</li></ol>
+      <ol class="guide crOnly edgeOnly"><li><button type="button" class="small openPerf">Open the System and performance settings</button></li><li>At <b>Never put these sites to sleep</b> click <b>Add</b>.</li><li>Type your chat site, for example <code>[*.]rumble.com</code>, and click <b>Add</b>.</li></ol>
+      <ol class="guide ffOnly"><li>Paste <code class="cp">about:config</code> in the address bar and accept the warning.</li><li>Search <code class="cp">browser.tabs.unloadOnLowMemory</code>.</li><li>Switch it to <b>false</b>. (It counts for all tabs.)</li></ol>
+    </details>
+    <div class="status" id="botShoutState"></div>
+    <div id="botShouts"></div>
   </div>
 </section>
 <section class="page" id="soundbites" hidden>
   <div class="head"><div><h1>4. Soundbites + Emojis</h1></div></div>
-  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="add">Add a soundbite</a><a href="#" role="tab" data-tab="who">Who may use a soundbite</a><a href="#" role="tab" data-tab="spam">Spam protection</a><a href="#" role="tab" data-tab="emojis">Emojis</a></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="add">Add a soundbite</a><a href="#" role="tab" data-tab="who">Who may use a soundbite</a><a href="#" role="tab" data-tab="emojis">Emojis</a></div>
   <div class="plainLines" id="sbWhy" hidden>Soundbites are not available with VoiceStudio. They only exist in SimpleVoice OBS, which this setup does not use now.</div>
   <div class="noVoice"></div>
   <div class="pane emPane cmLayout" hidden data-pane="emojis">
@@ -233,13 +286,12 @@
   <div class="pane" data-pane="add">
     <div class="cols">
     <div>
-    <label for="chatUrl">Emote loader: stream or chat address (optional)</label>
-    <div class="row-line"><input type="text" id="chatUrl" placeholder="https://rumble.com/chat/popup/...  or  https://www.youtube.com/watch?v=..." spellcheck="false"><button id="loadEmotes">Load emotes</button><button id="openEmotes" title="Opens the address in a new tab and reads the emotes from it. Use this when the site shows a security check or refuses.">Open in a tab</button></div>
-    <details class="info"><summary>Info</summary><div class="lines"><div>Pick the emote, choose a sound and send it to SimpleVoice OBS, even when it runs on another computer.</div><div>Adding an emote that already is a soundbite replaces its sound.</div><div><b>Rumble and YouTube:</b> paste the <b>full address</b> of a stream (or of its chat popout) to list its emotes.</div><div><b>Rumble</b> shows the channel name and the subscriber-only emotes.</div><div><b>Twitch and Kick</b> give no emote list to a browser extension without a login, so type the emote name yourself below.</div><div>An emote that is for subscribers only gets the level <b>Subscribers and above</b> when it is added from this list. You can change the level under <b>Who may use a soundbite</b>.</div></div></details>
+    <p class="note" style="margin-top:0">To pick from the emotes of a stream, load it in <a href="#behavior/loader">6. Behavior + Spamguard &rarr; Chat loader</a>. You can also type the emote name.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Pick the emote, choose a sound and send it to SimpleVoice OBS, even when it runs on another computer.</div><div>Adding an emote that already is a soundbite replaces its sound.</div><div><b>Rumble and YouTube:</b> load the stream in 6. Behavior + Spamguard &rarr; Chat loader to list its emotes.</div><div><b>Rumble</b> shows the channel name and the subscriber-only emotes.</div><div><b>Twitch and Kick</b> give no emote list to a browser extension without a login, so type the emote name yourself below.</div><div>An emote that is for subscribers only gets the level <b>Subscribers and above</b> when it is added from this list. You can change the level under <b>Who may use a soundbite</b>.</div></div></details>
     <div class="status" id="emoteStatus"></div>
     </div>
     <div>
-    <div id="emoteBox">
+    <div>
       <div id="emotePick" hidden>
         <p style="margin:8px 0 4px"><b>Channel:</b> <span id="emoteChannel"></span></p>
         <div class="emoteDd">
@@ -262,13 +314,6 @@
     <div class="row-line"><button id="loadClips">Load soundbites from SimpleVoice OBS</button></div>
     <div id="clipList"></div>
     <div class="status" id="clipStatus"></div>
-  </div>
-  <div class="pane" hidden data-pane="spam">
-    <div class="row-line"><label for="sbClip" style="margin:0">Same clip again after</label><input type="number" id="sbClip" min="0" max="3600" style="width:5em"> <span>seconds</span></div>
-    <div class="row-line"><label for="sbGap" style="margin:0">A different clip after</label><input type="number" id="sbGap" min="0" max="3600" style="width:5em"> <span>seconds</span></div>
-    <div class="plainLines">Changing these is not recommended: they protect your stream from spam. 0 turns a limit off.</div>
-    <details class="info"><summary>Info</summary><div class="lines"><div>Same clip: counts for everybody together, not per chatter.</div><div>A different clip: the time that has to pass after any clip.</div><div>A clip that has to wait is skipped; the rest of the message stays.</div></div></details>
-    <div class="status" id="limStatus"></div>
   </div>
   </fieldset>
 </section>
@@ -317,60 +362,99 @@
   <div class="pane " hidden data-pane="skip">
     <div class="noVoice"></div>
     <fieldset class="needsVoice">
-    <div class="cols">
-    <div>
     <label class="inline"><input type="checkbox" id="allIgnoreLinks"> Skip lines with links, and lines that are only emotes or emoji</label>
     <label class="inline"><input type="checkbox" id="allIgnoreBang"> Skip lines starting with ! that are not one of your commands</label>
-    </div>
-    <div>
-    <label for="ignoredNames">Ignored names (one per line, bots and so on)</label>
-    <textarea id="ignoredNames" spellcheck="false"></textarea>
-    <label for="blockedWords">Blocked words (one per line; a line containing one is not read)</label>
-    <textarea id="blockedWords" spellcheck="false"></textarea>
-    </div>
-    </div>
-    <div class="grid2">
-      <div><label for="allCooldown">Cooldown per chatter (seconds)</label><input type="number" id="allCooldown" min="0" max="3600" step="1"></div>
-      <div><label for="maxQueue">Max waiting chat lines</label><input type="number" id="maxQueue" min="1" max="100" step="1"><p class="note">When more are waiting, the oldest are dropped.</p></div>
-    </div>
-    <details class="info"><summary>Info</summary><div class="lines"><div>Everything typed in chat gets spoken on your stream: use blocked words, ignored names and a cooldown, and consider your platform's rules.</div></div></details>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Everything typed in chat gets spoken on your stream: use the blocked words, ignored names and cooldown in <a href="#behavior/voices">6. Behavior + Spamguard</a>, and consider your platform's rules.</div></div></details>
     </fieldset>
   </div>
 </section>
 <section class="page" id="behavior" hidden>
-  <div class="head"><div><h1>6. Behavior</h1></div></div>
-  <div class="cols">
-  <div class="pane " data-pane="all">
+  <div class="head"><div><h1>6. Behavior + Spamguard</h1></div></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="general">General</a><a href="#" role="tab" data-tab="voices">Voices + Read all chat</a><a href="#" role="tab" data-tab="bot">Chat bot</a><a href="#" role="tab" data-tab="sb">Soundbites + Emojis</a><a href="#" role="tab" data-tab="names">Names + words</a><a href="#" role="tab" data-tab="loader">Chat loader</a></div>
+  <div class="pane" data-pane="general">
+    <p class="from">For the whole extension.</p>
     <label class="inline"><input type="checkbox" id="enabled"> Extension enabled</label>
-
-    <div>
-        <label for="maxChars">Max characters per message</label>
-        <input type="number" id="maxChars" min="10" max="2000" step="10">
-        <p class="note">Nothing is spoken or shown on the chat overlay longer than this. Default 190.</p>
-    </div>
+    <label for="maxChars">Max characters per message</label>
+    <input type="number" id="maxChars" min="10" max="2000" step="10">
+    <p class="note">Nothing is spoken or shown on the chat overlay longer than this. Default 190.</p>
     <div class="noVoice"></div>
     <fieldset class="needsVoice">
-        <label class="inline"><input type="checkbox" id="removeCommand"> Don't read the command itself aloud</label>
-    <div>
-        <label for="cooldown">Cooldown per viewer (seconds)</label>
-        <input type="number" id="cooldown" min="0" max="3600" step="1">
-        <details class="info"><summary>Info</summary><div class="lines"><div>After a viewer's command is accepted, any further commands from that same viewer are ignored (not queued) for this many seconds. 0 = off.</div><div>Applies per viewer name and platform, and also to mods.</div></div></details>
-    </div>
+      <label class="inline"><input type="checkbox" id="removeCommand"> Don't read the voice command itself aloud</label>
     </fieldset>
   </div>
-  <div class="pane" id="emotesKnown">
-    <h2>Known emotes</h2>
+  <div class="pane" hidden data-pane="voices">
+    <p class="from">Belongs to <a href="#commands/cmds">3. Commands and voices &rarr; Voices</a> and <a href="#readall">5. Read all chat</a>. Each program keeps its own read-all values.</p>
+    <div class="noVoice"></div>
+    <fieldset class="needsVoice">
+    <div class="botGrid">
+      <label for="cooldown">Voice commands: cooldown per viewer (seconds)</label><input type="number" id="cooldown" min="0" max="3600" step="1">
+      <label for="allCooldown">Read all chat: cooldown per chatter (seconds)</label><input type="number" id="allCooldown" min="0" max="3600" step="1">
+      <label for="maxQueue">Read all chat: most waiting lines</label><input type="number" id="maxQueue" min="1" max="100" step="1">
+    </div>
+    <details class="info"><summary>Info</summary><div class="lines"><div>After a viewer's command is accepted, any further commands from that same viewer are ignored (not queued) for this many seconds. 0 = off.</div><div>Applies per viewer name and platform, and also to mods.</div><div>Read all chat: when more lines are waiting, the oldest are dropped.</div></div></details>
+    </fieldset>
+  </div>
+  <div class="pane" hidden data-pane="bot">
+    <p class="from">Belongs to <a href="#commands/replies">3. Commands and voices &rarr; Commands</a> and <a href="#commands/shout">Shout-outs</a>. Counted per platform.</p>
+    <div class="botGrid">
+      <label for="botViewer">Cooldown per viewer (seconds)</label><input type="number" id="botViewer" min="0" max="3600" step="1">
+      <label for="botCommand">Cooldown per command (seconds)</label><input type="number" id="botCommand" min="0" max="3600" step="1">
+      <label for="botPerMinute">Replies per minute, at most</label><input type="number" id="botPerMinute" min="1" max="30" step="1">
+      <label for="botRepeatMax">Same reply to the same viewer, at most (times)</label><input type="number" id="botRepeatMax" min="0" max="20" step="1">
+      <label for="botRepeatMin">within (minutes)</label><input type="number" id="botRepeatMin" min="1" max="60" step="1">
+    </div>
+    <label for="botFree">Never slowed down by the Spamguard (one name per line)</label>
+    <textarea id="botFree" spellcheck="false" placeholder="your second account, a moderator..."></textarea>
+    <p class="note">You, the channel owner, are never slowed down either. Rumble: by your badge. Other platforms: only when the platform is connected in the relay; else put your name here. The limit per minute still counts, also for shout-outs.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>A command that has to wait is not answered and not kept for later.</div><div>0 switches a cooldown or the repeat limit off. The limit per minute cannot be switched off: chat sites block accounts that write too fast.</div><div>Timed messages have their own limits on their tab.</div><div>A name on the list only skips the waiting times: it gets no other rights. On a site where two people can show the same name, both skip them.</div></div></details>
+  </div>
+  <div class="pane" hidden data-pane="sb">
+    <p class="from">Belongs to <a href="#soundbites">4. Soundbites + Emojis</a>.</p>
+    <fieldset id="sbLimitSet">
+    <h3 class="sub3">Soundbites</h3>
+    <div class="botGrid">
+      <label for="sbClip">Same clip again after (seconds)</label><input type="number" id="sbClip" min="0" max="3600">
+      <label for="sbGap">A different clip after (seconds)</label><input type="number" id="sbGap" min="0" max="3600">
+    </div>
+    <p class="note">Changing these is not recommended: they protect your stream from spam. 0 turns a limit off. Saved at once.</p>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Same clip: counts for everybody together, not per chatter.</div><div>A different clip: the time that has to pass after any clip.</div><div>A clip that has to wait is skipped; the rest of the message stays.</div></div></details>
+    <div class="status" id="limStatus"></div>
+    </fieldset>
+    <h3 class="sub3">Emojis</h3>
+    <div id="emLimits"></div>
+  </div>
+  <div class="pane" hidden data-pane="names">
+    <p class="from">For the whole extension: voices, read all chat, chat bot, chat overlay, emojis, credits.</p>
+    <label for="ignoredNames">Ignored names (one per line: bots and so on)</label>
+    <textarea id="ignoredNames" spellcheck="false"></textarea>
+    <p class="note">Never read, shown, answered or counted. One list for both programs.</p>
+    <div class="noVoice"></div>
+    <fieldset class="needsVoice">
+    <label for="blockedWords">Blocked words (one per line)</label>
+    <textarea id="blockedWords" spellcheck="false"></textarea>
+    <p class="note">A chat line holding one is not read aloud. Each program keeps its own.</p>
+    </fieldset>
+    <div id="cmSpamHost"></div>
+  </div>
+  <div class="pane" hidden data-pane="loader">
+    <p class="from">One loader for the whole extension: the chat rows for every chat reader (<a href="#commands">3. Commands and voices</a>), the emotes for <a href="#soundbites">4. Soundbites + Emojis</a>.</p>
+    <label for="loaderUrl">Stream or chat address</label>
+    <div class="row-line"><input type="text" id="loaderUrl" placeholder="https://rumble.com/chat/popup/...  or  https://www.youtube.com/watch?v=..." spellcheck="false"><button id="loaderLoad">Load</button><button id="loaderOpen" title="Opens the address in a new tab and checks it there. Use this when Load cannot read the page, or the site shows a security check.">Open in a tab</button></div>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Checks that the chat page still shows the <b>name</b>, the <b>message</b> and the <b>roles</b> where the extension reads them, and lists the <b>emotes</b> of that channel (Rumble and YouTube).</div><div><b>Load</b> reads the page source: emotes of Rumble and YouTube, chat rows of Rumble only. <b>Open in a tab</b> checks the real chat rows on every platform and reads the emotes there; the tab closes by itself.</div><div>Twitch and Kick give no emote list to a browser extension without a login: type the emote name in section 4.</div><div>Who may use a voice or a soundbite is never changed by this. Anything unexpected is reported here and, when switched on, kept by the structure logger (Debug).</div></div></details>
+    <div class="status" id="loaderStatus"></div>
+    <div class="status" id="structStatus"></div>
+    <div class="status" id="loaderEmotes"></div>
+    <h3 class="sub3">Known emotes</h3>
     <p class="note" style="margin-top:0">Names the extension has learned for emote pictures, listed by the channel that owns them. No pictures are saved. A forgotten emote is learned again the next time you load a stream that has it.</p>
     <p><button type="button" id="emForgetAll" class="big danger">Forget all emotes</button></p>
     <div class="toolbar"><button type="button" class="small" id="emAll">Select all</button><button type="button" class="small" id="emNone">Unselect all</button><button type="button" class="small" id="emForget">Forget selected</button></div>
     <div class="pool" id="emList"></div>
     <div class="status" id="emStatus"></div>
   </div>
-  </div>
 </section>
 <section class="page" id="updates" hidden>
-  <div class="head"><div><h1>7. Updates</h1></div></div>
-  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="check">Updates</a><a href="#" role="tab" data-tab="how">How to update</a></div>
+  <div class="head"><div><h1>7. Updates + Backups</h1></div></div>
+  <div class="tabs" role="tablist"><a href="#" role="tab" class="on" data-tab="check">Updates</a><a href="#" role="tab" data-tab="how">How to update</a><a href="#" role="tab" data-tab="export">Backup export</a><a href="#" role="tab" data-tab="import">Recovery import</a></div>
   <div class="pane " data-pane="check">
 
         <div class="status" id="updateStatus" style="margin-top:0"></div>
@@ -392,23 +476,19 @@
       <li class="ffOnly">On that page, click <b>Reload</b> on this extension. Your settings are kept. (If Firefox was restarted, click <b>Load Temporary Add-on...</b> and choose <code>manifest.json</code> in the folder.)</li>
     </ol>
     <div class="toolbar crOnly"><button id="showWhere">Show where this extension is installed</button></div>
-    <div class="plainLines ffOnly"><div><b>Firefox:</b> an extension loaded through <code>about:debugging</code> is temporary.</div><div>Firefox removes it when it closes, and may remove its settings with it, so <b>export your settings</b> (section 8) once they work.</div><div>This extension's ID is <code id="extIdFf"></code>.</div></div>
+    <div class="plainLines ffOnly"><div><b>Firefox:</b> an extension loaded through <code>about:debugging</code> is temporary.</div><div>Firefox removes it when it closes, and may remove its settings with it, so <b>export your settings</b> (tab Backup export) once they work.</div><div>This extension's ID is <code id="extIdFf"></code>.</div></div>
     <details class="info crOnly"><summary>Info</summary><div class="lines"><div>Or open it yourself: type <code class="cp">chrome://extensions</code> in the address bar, switch on <b>Developer mode</b>, click <b>Details</b> on VoiceStudio+SimpleVoice OBS Connector and look for <b>Source</b>.</div><div>It shows the full folder path on Windows, macOS and Linux.</div><div>This extension's ID is <code id="extId"></code>.</div></div></details>
     <div class="status" id="whereStatus"></div>
   </div>
-</section>
-<section class="page" id="backup" hidden>
-  <div class="head"><div><h1>8. Backup: export and import your settings</h1></div></div>
-  <div class="pane " data-pane="all">
-
-        <details class="info"><summary>Info</summary><div class="lines"><div>Saves everything you set up (commands, voices, models, addresses, options and the ID of your OBS address; never the pairing secret) in <b>one small file</b>, and loads it back.</div><div>Use it before you delete or move the extension folder, or to move to a new computer or browser.</div><div>The browser keeps the settings together with the extension, so a deleted extension loses them.</div></div></details>
-    <div class="toolbar">
-      <button id="exportSettings">Export settings to a file</button>
-      <button id="importSettings">Import settings from a file...</button>
-      <input type="file" id="importFile" accept=".json,application/json" hidden>
-    </div>
-    <details class="info"><summary>Info</summary><div class="lines"><div><b>Export</b> saves what you last saved (click Save first if you just changed something).</div><div><b>Import</b> replaces the settings with the ones from the file and saves them right away; then click <b>Load voices</b> in section 3.</div><div>The file contains your addresses and your OBS ID, so keep it private.</div></div></details>
+  <div class="pane" hidden data-pane="export">
+    <div class="toolbar" style="margin-top:0"><button id="exportSettings">Export settings to a file</button></div>
+    <details class="info"><summary>Info</summary><div class="lines"><div>Saves everything you set up (commands, voices, models, addresses, options and the ID of your OBS address; never the pairing secret) in <b>one small file</b>, and loads it back.</div><div>Use it before you delete or move the extension folder, or to move to a new computer or browser.</div><div>The browser keeps the settings together with the extension, so a deleted extension loses them.</div><div><b>Export</b> saves what you last saved (click Save first if you just changed something).</div><div>The file contains your addresses and your OBS ID, so keep it private.</div></div></details>
     <div class="status" id="backupStatus"></div>
+  </div>
+  <div class="pane" hidden data-pane="import">
+    <div class="toolbar" style="margin-top:0"><button id="importSettings">Import settings from a file...</button><input type="file" id="importFile" accept=".json,application/json" hidden></div>
+    <details class="info"><summary>Info</summary><div class="lines"><div><b>Import</b> replaces the settings with the ones from the file and saves them right away; then click <b>Load voices</b> in section 3.</div><div>Files of older versions import too; what they do not have keeps its default.</div></div></details>
+    <div class="status" id="importStatus"></div>
   </div>
 </section>
 <section class="page" id="debug" hidden>
@@ -444,11 +524,13 @@
 </div>
 <script src="lib/emoji.js"></script>
 <script src="lib/chatmaker.js"></script>
+<script src="lib/bot.js"></script>
 <script src="lib/shared.js"></script>
 <script src="lib/uikit.js"></script>
 <script src="chatmaker-ui.js"></script>
 <script src="credits-ui.js"></script>
 <script src="emoji-ui.js"></script>
+<script src="bot-ui.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

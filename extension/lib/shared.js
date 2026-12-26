@@ -8,6 +8,8 @@
 
   // The chat overlay settings (lib/chatmaker.js) are loaded before this file on the pages that need them.
   var C = root.VSChat || (typeof require === 'function' ? require('./chatmaker.js') : null);
+  // The chat bot (lib/bot.js): also loaded before this file where it is needed.
+  var B = root.VSBot || (typeof require === 'function' ? require('./bot.js') : null);
   var ENGINES = ['voicestudio', 'simplevoice'];
   var ENGINE_NAMES = { voicestudio: 'VoiceStudio', simplevoice: 'SimpleVoice OBS' };
   // SimpleVoice OBS has one model and always answers with WAV; it runs on the relay's own address.
@@ -40,6 +42,12 @@
     maxQueue: 5,             // how many chat lines may wait in OBS; the oldest waiting one is dropped
     ignoredNames: 'Nightbot\nStreamElements\nStreamlabs\nMoobot\nFossabot\nWizebot',
     blockedWords: '',
+    botVoice: '',            // the voice for chat replies and timed messages that are also spoken; blank = see background.js
+    botVoiceName: '',
+    botTimedVoice: '',       // the shared voice of spoken timed messages (an older config takes botVoice); blank = automatic
+    botTimedVoiceName: '',
+    // ---- chat replies and timed messages (lib/bot.js): the same for both programs ----
+    bot: B ? B.sanitizeBot({}) : { replies: [], timed: { on: false, items: [] }, spam: {} },
     // ---- the chat overlay (Settings > Chatmaker): the same for both programs ----
     chat: C ? C.sanitizeChat({}) : { on: false, id: '', folder: '', preset: 'classic', s: {} }
   };
@@ -55,9 +63,9 @@
 
   // What each program keeps for itself (sections 3 and 5 of the settings): the speech defaults,
   // the commands and the read-all-chat setup. Everything else (addresses, OBS ID, behaviour) is shared.
-  var PROFILE_KEYS = ['model', 'mappings',
+  var PROFILE_KEYS = ['model', 'mappings', 'botVoice', 'botVoiceName', 'botTimedVoice', 'botTimedVoiceName',
     'readAll', 'allVoiceMode', 'allVoice', 'allVoiceName', 'allVoices', 'allSayName', 'allNameVoice', 'allNameVoiceName',
-    'allSkipRepeatName', 'allIgnoreLinks', 'allIgnoreBang', 'allCooldownSec', 'maxQueue', 'ignoredNames', 'blockedWords'];
+    'allSkipRepeatName', 'allIgnoreLinks', 'allIgnoreBang', 'allCooldownSec', 'maxQueue', 'blockedWords'];
 
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
 
@@ -69,6 +77,40 @@
   }
 
   function defaultProfile() { return profileOf(DEFAULTS); }
+
+  // The timed messages got their own shared voice in 0.5.4: settings saved before keep the voice they had for both.
+  function upgradeTimedVoice(c) {
+    if (c && typeof c === 'object' && c.botTimedVoice === undefined && typeof c.botVoice === 'string') {
+      c.botTimedVoice = c.botVoice;
+      c.botTimedVoiceName = typeof c.botVoiceName === 'string' ? c.botVoiceName : '';
+    }
+    return c;
+  }
+
+  // One list of ignored names for both programs since 0.5.4: settings saved before (namesV2 not set) bring the list of
+  // each program and the Chatmaker's "hide these names"; all of them become the one list, each name once.
+  function mergeNames(c) {
+    if (c.namesV2 === true) return c;
+    var lists = [typeof c.ignoredNames === 'string' ? c.ignoredNames : DEFAULTS.ignoredNames];
+    Object.keys(c.profiles && typeof c.profiles === 'object' ? c.profiles : {}).forEach(function (k) { var p = c.profiles[k]; if (p && typeof p.ignoredNames === 'string') lists.push(p.ignoredNames); });
+    if (c.chat && c.chat.s && typeof c.chat.s.ignore === 'string') lists.push(c.chat.s.ignore.replace(/[,\s;]+/g, '\n'));
+    var seen = {}, out = [];
+    lists.join('\n').split(/[\n,;]+/).forEach(function (n) { n = n.trim(); var k = n.replace(/^@/, '').toLowerCase(); if (k && !seen[k]) { seen[k] = true; out.push(n); } });
+    c.ignoredNames = out.join('\n').slice(0, 5000);
+    c.namesV2 = true;
+    return c;
+  }
+
+  // The saved settings as the background script and the settings page read them: the defaults for what is missing.
+  function withDefaults(stored) {
+    var c = upgradeTimedVoice(Object.assign({}, stored && typeof stored === 'object' ? stored : {}));
+    if (c.profiles && typeof c.profiles === 'object') {
+      var p = {};
+      Object.keys(c.profiles).forEach(function (k) { p[k] = upgradeTimedVoice(Object.assign({}, c.profiles[k])); });
+      c.profiles = p;
+    }
+    return Object.assign({}, DEFAULTS, stored && typeof stored === 'object' ? mergeNames(c) : c);
+  }
 
   // Makes sure cfg.profiles holds both programs. The one in use comes from the flat fields (which is also what the
   // background script reads); the other one is kept as it was, or starts empty. A config saved before this existed
@@ -284,7 +326,10 @@
       out[k] = typeof raw[k] === 'boolean' ? raw[k] : DEFAULTS[k];
     });
     out.allVoiceMode = ALL_MODES.indexOf(raw.allVoiceMode) !== -1 ? raw.allVoiceMode : DEFAULTS.allVoiceMode;
-    ['allVoice', 'allVoiceName', 'allNameVoice', 'allNameVoiceName'].forEach(function (k) { out[k] = shortText(raw[k], 200); });
+    ['allVoice', 'allVoiceName', 'allNameVoice', 'allNameVoiceName', 'botVoice', 'botVoiceName'].forEach(function (k) { out[k] = shortText(raw[k], 200); });
+    // the timed messages got their own shared voice in 0.5.4: a setup from before keeps the one it had for both
+    out.botTimedVoice = shortText(raw.botTimedVoice === undefined ? raw.botVoice : raw.botTimedVoice, 200);
+    out.botTimedVoiceName = shortText(raw.botTimedVoice === undefined ? raw.botVoiceName : raw.botTimedVoiceName, 200);
     out.allVoices = [];
     (Array.isArray(raw.allVoices) ? raw.allVoices : []).slice(0, 100).forEach(function (v) {
       var id = v && shortText(v.id, 200);
@@ -292,7 +337,6 @@
     });
     out.allCooldownSec = clampInt(raw.allCooldownSec, 0, 3600, DEFAULTS.allCooldownSec);
     out.maxQueue = clampInt(raw.maxQueue, 1, 100, DEFAULTS.maxQueue);
-    out.ignoredNames = typeof raw.ignoredNames === 'string' ? raw.ignoredNames.slice(0, 5000) : DEFAULTS.ignoredNames;
     out.blockedWords = typeof raw.blockedWords === 'string' ? raw.blockedWords.slice(0, 5000) : DEFAULTS.blockedWords;
 
     out.mappings = [];
@@ -313,7 +357,8 @@
         voice: voice,
         voiceName: shortText(m.voiceName, 200),
         model: shortText(m.model, 100),
-        access: normalizeLevel(m.access) // who may use this voice (see LEVELS)
+        access: normalizeLevel(m.access), // who may use this voice (see LEVELS)
+        unlisted: m.unlisted === true     // kept out of {voices} in the chat bot's texts
       });
     });
     return out;
@@ -344,6 +389,10 @@
     out.cooldownSec = clampInt(raw.cooldownSec, 0, 3600, DEFAULTS.cooldownSec);
     out.updateCheck = typeof raw.updateCheck === 'boolean' ? raw.updateCheck : DEFAULTS.updateCheck;
     out.chat = C ? C.sanitizeChat(raw.chat) : DEFAULTS.chat; // files made before the chat overlay existed have none: the defaults
+    out.bot = B ? B.sanitizeBot(raw.bot, normalizeLevel, warnings) : DEFAULTS.bot; // the same: older files have none
+    out.ignoredNames = mergeNames(Object.assign({}, raw)).ignoredNames; // one list for both programs (mergeNames)
+    out.namesV2 = true;
+    if (out.chat && out.chat.s) out.chat.s.ignore = '';
     // The program in use comes from the flat fields (what files and settings made before two setups existed have).
     Object.assign(out, sanitizeProfile(raw, warnings, ''));
     // The other program: its own saved setup, or empty.
@@ -390,7 +439,6 @@
   var RELAY_ALERTS_PROTOCOL = 5; // the signed role check and the OBS address calls
   var RELAY_CHAT_PROTOCOL = 6;   // chat lines and the chat pages (Chatmaker)
   var RELAY_MIN_VERSIONS = { voicestudio: '0.1.5', simplevoice: '1.1.0' };
-  var URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|tv|co|me|ly|xyz|de|ch|uk|us|ru|fm|app|dev|gl|link|cc)\b(?:\/\S*)?/i;
   var SPOKEN_LINK_RE = /(?:https?:\/\/|www\.)\S+/gi; // the voice says "link" instead of the address
   var EMOJI_RE = /[\p{Extended_Pictographic}\uFE0F\u200D\u20E3\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u{E0020}-\u{E007F}]/gu;
 
@@ -399,14 +447,8 @@
     return String(text || '').split(/[\n,;]+/).map(function (x) { return x.trim(); }).filter(Boolean);
   }
 
-  function isIgnoredName(cfg, user) {
-    var u = String(user || '').trim().replace(/^@/, '').toLowerCase();
-    if (!u) return false;
-    if (splitList(cfg.ignoredNames).some(function (n) { return n.replace(/^@/, '').toLowerCase() === u; })) return true;
-    // the names hidden in the Chatmaker filters are ignored completely too: no chat line, no beep, no command, no soundbite, no speech
-    var hide = cfg.chat && cfg.chat.s && typeof cfg.chat.s.ignore === 'string' ? cfg.chat.s.ignore : '';
-    return hide.split(/[,\s;]+/).some(function (n) { return n && n.replace(/^@/, '').toLowerCase() === u; });
-  }
+  // Names on the list are ignored completely: no chat line, no beep, no command, no soundbite, no speech, no reply.
+  function isIgnoredName(cfg, user) { return B.nameListed(cfg.ignoredNames, user); } // background and settings only (they load lib/bot.js)
 
   function hasBlockedWord(cfg, text) {
     var words = splitList(cfg.blockedWords).slice(0, 300);
@@ -422,7 +464,8 @@
     var t = cleanText(text);
     if (!t) return { ok: false, reason: 'empty' };
     if (cfg.allIgnoreBang && t.charAt(0) === '!') return { ok: false, reason: 'bang' };
-    if (cfg.allIgnoreLinks && URL_RE.test(t)) return { ok: false, reason: 'link' };
+    // the link pattern is lib/bot.js's, asked here and not when this file loads: the chat pages load this file alone
+    if (cfg.allIgnoreLinks && new RegExp(B.LINK_SRC, 'i').test(t)) return { ok: false, reason: 'link' };
     if (hasBlockedWord(cfg, t)) return { ok: false, reason: 'blocked-word' };
     t = cleanText(t.replace(EMOJI_RE, ' '));
     if (!/[\p{L}\p{N}]/u.test(t)) return { ok: false, reason: 'nothing-to-read' };
@@ -755,23 +798,6 @@
   function soundbiteNameOk(name) { return SB_NAME_RE.test(String(name || '')); }
   // What an address in the "Add a soundbite" box is: { platform, url }. url is the page to read the emotes from
   // ('' when no list can be read for that platform or the address is not complete). YouTube: the chat popout page of the stream.
-  function emoteSource(text) {
-    var u;
-    try { u = new URL(String(text || '').trim()); } catch (e) { return { platform: '', url: '' }; }
-    if (u.protocol !== 'https:') return { platform: '', url: '' };
-    var h = u.hostname.toLowerCase().replace(/^(www|m|studio)\./, '');
-    if (h === 'rumble.com') return { platform: 'rumble', url: u.href };
-    if (h === 'twitch.tv') return { platform: 'twitch', url: '' };
-    if (h === 'kick.com') return { platform: 'kick', url: '' };
-    if (h === 'youtube.com' || h === 'youtu.be') {
-      var id = u.searchParams.get('v') || '';
-      var m = /^\/(?:live|embed|shorts)\/([\w-]{11})(?:\/|$)/.exec(u.pathname);
-      if (!id && m) id = m[1];
-      if (!id && h === 'youtu.be') id = u.pathname.slice(1, 12);
-      return { platform: 'youtube', url: /^[\w-]{11}$/.test(id) ? 'https://www.youtube.com/live_chat?is_popout=1&v=' + id : '' };
-    }
-    return { platform: '', url: '' };
-  }
 
   // From the "{" at start to its closing "}" as JSON text (unquoted keys get quotes), or '' if it is not closed.
   function jsObjectToJson(src, start) {
@@ -995,15 +1021,18 @@
   var STRUCT_MAX = 500;                       // different entries at most (a repeat only counts up)
   var STRUCT_PARTS = ['name', 'message', 'roles', 'time', 'row'];
 
-  // The address to read the chat structure from: like emoteSource, but every platform has a page (the reader runs on it).
+  // The page the chat loader reads (6. Behavior + Spamguard): { platform, url }. A YouTube address becomes its chat
+  // popout, where the reader runs and the custom emoji are; Rumble, Twitch and Kick stay as they are.
   function chatSource(text) {
-    var u;
-    try { u = new URL(String(text || '').trim()); } catch (e) { return { platform: '', url: '' }; }
-    if (u.protocol !== 'https:') return { platform: '', url: '' };
+    var u, none = { platform: '', url: '' };
+    try { u = new URL(String(text || '').trim()); } catch (e) { return none; }
+    if (u.protocol !== 'https:') return none;
     var h = u.hostname.toLowerCase().replace(/^(www|m|studio)\./, '');
-    if (h === 'twitch.tv') return { platform: 'twitch', url: u.href };
-    if (h === 'kick.com') return { platform: 'kick', url: u.href };
-    return emoteSource(text);
+    if (h === 'rumble.com' || h === 'twitch.tv' || h === 'kick.com') return { platform: h.split('.')[0], url: u.href };
+    if (h !== 'youtube.com' && h !== 'youtu.be') return none;
+    var m = /^\/(?:live|embed|shorts)\/([\w-]{11})(?:\/|$)/.exec(u.pathname);
+    var id = u.searchParams.get('v') || (m && m[1]) || (h === 'youtu.be' ? u.pathname.slice(1, 12) : '');
+    return { platform: 'youtube', url: /^[\w-]{11}$/.test(id) ? 'https://www.youtube.com/live_chat?is_popout=1&v=' + id : '' };
   }
 
   // One entry of the structure log, cleaned: platform, part (name, message, roles, time, row), what was found.
@@ -1103,14 +1132,13 @@
     profileOf: profileOf,
     defaultProfile: defaultProfile,
     completeProfiles: completeProfiles,
+    withDefaults: withDefaults,
     ENGINES: ENGINES,
     ENGINE_NAMES: ENGINE_NAMES,
-    SIMPLEVOICE_MODEL: SIMPLEVOICE_MODEL,
     isSimpleVoice: isSimpleVoice,
     engineName: engineName,
     speechBase: speechBase,
     relayPage: relayPage,
-    SIMPLEVOICE_RELEASES_PAGE: SIMPLEVOICE_RELEASES_PAGE,
     RELAY_MIN_PROTOCOL: RELAY_MIN_PROTOCOL,
     RELAY_ALERTS_PROTOCOL: RELAY_ALERTS_PROTOCOL,
     RELAY_CHAT_PROTOCOL: RELAY_CHAT_PROTOCOL,
@@ -1119,7 +1147,6 @@
     relayFetch: relayFetch,
     resetClock: function () { clockOffset = 0; },
     pairingState: pairingState,
-    splitList: splitList,
     isIgnoredName: isIgnoredName,
     allLine: allLine,
     chatterKey: chatterKey,
@@ -1152,9 +1179,7 @@
     overlayUrl: overlayUrl,
     permissionPattern: permissionPattern,
     soundbiteNameOk: soundbiteNameOk,
-    emoteSource: emoteSource,
     chatSource: chatSource,
-    STRUCT_PARTS: STRUCT_PARTS,
     STRUCT_KEEP_MS: STRUCT_KEEP_MS,
     STRUCT_MAX: STRUCT_MAX,
     structEntry: structEntry,

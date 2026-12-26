@@ -126,8 +126,8 @@ test('settings backup: export then import gives the same settings', () => {
   assert.strictEqual(r.config.overlayId, 'abcdefgh1234');
   assert.strictEqual(r.config.relayUrl, 'http://127.0.0.1:8787');
   assert.deepStrictEqual(r.config.mappings, [
-    { command: 'hazed', voice: 'hazed', voiceName: 'Hazed', model: '', access: 'everyone' },
-    { command: 'mao', voice: 'mao-voice', voiceName: '', model: 'tts-1', access: 'everyone' }]);
+    { command: 'hazed', voice: 'hazed', voiceName: 'Hazed', model: '', access: 'everyone', unlisted: false },
+    { command: 'mao', voice: 'mao-voice', voiceName: '', model: 'tts-1', access: 'everyone', unlisted: false }]);
   assert.strictEqual(r.config.updateCheck, false);
   assert.strictEqual(r.config.removeCommand, false);
   // a second round gives the same thing
@@ -332,7 +332,7 @@ test('engine: gate messages name the right program and download page', () => {
 });
 
 // ---- each program keeps its own setup (sections 2, 3 and 4) ----
-const mk = (c, v) => ({ command: c, voice: v, voiceName: '', model: '', access: 'everyone' });
+const mk = (c, v) => ({ command: c, voice: v, voiceName: '', model: '', access: 'everyone', unlisted: false });
 
 test('profiles: a config made before two setups existed becomes the setup of the selected program', () => {
   const a = S.completeProfiles({ engine: 'voicestudio', mappings: [mk('a', 'v1')], model: 'tts-1' });
@@ -495,18 +495,18 @@ test('parseEmoteGroups: quotes and braces inside strings do not confuse it', () 
   assert.strictEqual(r.groups[0].title, 'A } "b" Emotes');
 });
 
-test('emoteSource: which site an address is from, and the page to read', () => {
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource(' https://rumble.com/chat/popup/451655570 '))), { platform: 'rumble', url: 'https://rumble.com/chat/popup/451655570' });
-  assert.strictEqual(S.emoteSource('https://www.rumble.com/v5abc-title.html').platform, 'rumble');
+test('chatSource: which site an address is from, and the page the chat loader reads', () => {
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.chatSource(' https://rumble.com/chat/popup/451655570 '))), { platform: 'rumble', url: 'https://rumble.com/chat/popup/451655570' });
+  assert.strictEqual(S.chatSource('https://www.rumble.com/v5abc-title.html').platform, 'rumble');
   const yt = 'https://www.youtube.com/live_chat?is_popout=1&v=dQw4w9WgXcQ';
   for (const u of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5', 'https://youtu.be/dQw4w9WgXcQ', 'https://www.youtube.com/live/dQw4w9WgXcQ?feature=share', 'https://m.youtube.com/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/live_chat?v=dQw4w9WgXcQ&is_popout=1']) {
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource(u))), { platform: 'youtube', url: yt }, u);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(S.chatSource(u))), { platform: 'youtube', url: yt }, u);
   }
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource('https://www.youtube.com/@somechannel'))), { platform: 'youtube', url: '' });
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource('https://www.twitch.tv/somebody'))), { platform: 'twitch', url: '' });
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource('https://kick.com/somebody'))), { platform: 'kick', url: '' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.chatSource('https://www.youtube.com/@somechannel'))), { platform: 'youtube', url: '' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.chatSource('https://www.twitch.tv/somebody'))), { platform: 'twitch', url: 'https://www.twitch.tv/somebody' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.chatSource('https://kick.com/somebody'))), { platform: 'kick', url: 'https://kick.com/somebody' });
   for (const bad of ['', 'rumble.com/chat/popup/1', 'http://rumble.com/x', 'https://evil.com/rumble.com', 'https://rumble.com.evil.com/x', 'https://notyoutube.com/watch?v=dQw4w9WgXcQ', 'javascript:alert(1)']) {
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(S.emoteSource(bad))), { platform: '', url: '' }, bad);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(S.chatSource(bad))), { platform: '', url: '' }, bad);
   }
 });
 
@@ -686,7 +686,7 @@ function loadRumbleReader(pictures) {
   const ctx = vm.createContext({
     document: { querySelectorAll: (sel) => (sel === '[data-js-emote]' ? pictures() : []) },
     chrome: { storage: { local: { get() {}, set() {} } }, runtime: { sendMessage() {} } },
-    VSCapture: { start() {} }, self: {}, setInterval: () => 0, clearInterval() {}, Date, Object, String, Array
+    VSCapture: { start() {}, quote: readerQuote }, self: {}, setInterval: () => 0, clearInterval() {}, Date, Object, String, Array
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'content', 'rumble.js'), 'utf8'), ctx);
   return { ctx, img: el };
@@ -866,13 +866,20 @@ function fakeEl(tag, attrs, kids) {
   el.querySelector = (sel) => el.querySelectorAll(sel)[0] || null;
   return el;
 }
+// the real quoting helper of content/common.js, for the readers that are loaded alone
+const readerQuote = (() => {
+  const vm = require('vm'), fs = require('fs'), path = require('path');
+  const ctx = vm.createContext({ window: {} });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'content', 'common.js'), 'utf8'), ctx);
+  return ctx.window.VSCapture.quote;
+})();
 function loadReader(file) {
   const vm = require('vm'), fs = require('fs'), path = require('path');
   let opts = null;
   const ctx = vm.createContext({
-    document: { querySelectorAll: () => [] }, location: { pathname: '/live_chat' },
+    document: { querySelectorAll: () => [], addEventListener() {} }, location: { pathname: '/live_chat' },
     chrome: { storage: { local: { get() {}, set() {} } }, runtime: { sendMessage() {} } },
-    VSCapture: { start(o) { opts = o; } }, self: {}, setInterval: () => 0, clearInterval() {}, Date, Object, String, Array
+    VSCapture: { start(o) { opts = o; }, quote: readerQuote }, self: {}, setInterval: () => 0, clearInterval() {}, Date, Object, String, Array
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'content', file), 'utf8'), ctx);
   return opts;
@@ -995,7 +1002,7 @@ test('structure: the chat page sends one short report, and counts for the logger
   const box = { isConnected: true, querySelectorAll: () => rows };
   const ctx = vm.createContext({
     window: {}, Date: FakeDate, Math, Object, String, Array, WeakMap, WeakSet,
-    document: { documentElement: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } }, querySelector: () => box, visibilityState: 'visible' },
+    document: { documentElement: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } }, querySelector: () => box, visibilityState: 'visible', addEventListener() {}, removeEventListener() {} },
     MutationObserver: class { constructor(f) { observed.push(f); } observe() {} disconnect() {} },
     setInterval: (f) => { intervals.push(f); return intervals.length; }, clearInterval() {}, setTimeout: (f) => f(),
     chrome: { runtime: { sendMessage: (m) => sent.push(m), lastError: null },
@@ -1028,13 +1035,19 @@ test('structure: the chat page sends one short report, and counts for the logger
   assert.strictEqual(reports().length, 1, 'still one report per page');
 });
 
-test('a name in the Chatmaker filter list is ignored completely, like one in the ignored names', () => {
-  const cfg = { ignoredNames: 'Nightbot', chat: { s: { ignore: 'badguy, @Other' } } };
-  assert.strictEqual(S.isIgnoredName(cfg, 'BadGuy'), true);
-  assert.strictEqual(S.isIgnoredName(cfg, 'other'), true);
-  assert.strictEqual(S.isIgnoredName(cfg, 'nightbot'), true);
+test('one list of ignored names: the lists of both programs and the Chatmaker list are merged once, each name once', () => {
+  const old = { ignoredNames: 'Nightbot', chat: { s: { ignore: 'badguy, @Other nightbot' } }, profiles: { voicestudio: { ignoredNames: 'VsBot\nbadguy' } } };
+  const cfg = S.withDefaults(old);
+  assert.deepStrictEqual(cfg.ignoredNames.split('\n'), ['Nightbot', 'VsBot', 'badguy', '@Other']);
+  for (const n of ['BadGuy', 'other', 'nightbot', 'vsbot']) assert.strictEqual(S.isIgnoredName(cfg, n), true, n);
   assert.strictEqual(S.isIgnoredName(cfg, 'friend'), false);
   assert.strictEqual(S.isIgnoredName({ ignoredNames: '' }, 'friend'), false);
+  const saved = S.withDefaults({ namesV2: true, ignoredNames: 'one', chat: { s: { ignore: 'two' } } });
+  assert.strictEqual(saved.ignoredNames, 'one', 'once saved, a name removed from the list stays removed');
+  const imp = S.sanitizeConfig(old, 'abcdefgh').config;
+  assert.strictEqual(imp.ignoredNames, cfg.ignoredNames, 'an old backup file is merged the same way');
+  assert.strictEqual(imp.chat.s.ignore, '');
+  assert.strictEqual(imp.profiles.voicestudio.ignoredNames, undefined, 'no list per program any more');
 });
 
 test('a forgotten emote is not written back by a chat page that is open', () => {
@@ -1043,7 +1056,7 @@ test('a forgotten emote is not written back by a chat page that is open', () => 
   let button = { getAttribute: () => ':kept:', tagName: 'IMG' };
   const img = (name, file) => ({ tagName: 'IMG', getAttribute: (a) => (a === 'src' ? '/e/' + file : ':' + name + ':') });
   const ctx = vm.createContext({
-    Date, Object, String, Array, Math, location: { pathname: '/chat/popup/1' }, self: {}, VSCapture: { start() {} },
+    Date, Object, String, Array, Math, location: { pathname: '/chat/popup/1' }, self: {}, VSCapture: { start() {}, quote: readerQuote },
     document: { querySelectorAll: (q) => (q === '[data-js-emote]' ? [img('old', 'old.png'), img('kept', 'kept.png')] : []) },
     setInterval: (f) => { intervals.push(f); return intervals.length; }, clearInterval() {},
     chrome: { runtime: { sendMessage() {} }, storage: {
@@ -1056,4 +1069,44 @@ test('a forgotten emote is not written back by a chat page that is open', () => 
   const before = writes.length;
   intervals.forEach((f) => f());
   assert.strictEqual(writes.length, before, 'nothing is learned again on this page');
+});
+
+test('chat page: a line without "!" goes on only when something needs it, such as a reply to a plain word', () => {
+  const vm = require('vm'), fs = require('fs'), path = require('path');
+  const run = (config) => {
+    let now = 1000000;
+    const FakeDate = class extends Date { static now() { return now; } };
+    const sent = [], intervals = [], observed = [];
+    const ctx = vm.createContext({
+      window: {}, Date: FakeDate, Math, Object, String, Array, WeakMap, WeakSet, Map, Set,
+      document: { documentElement: { setAttribute(k, v) { this[k] = v; }, getAttribute(k) { return this[k]; }, removeAttribute(k) { delete this[k]; } },
+        querySelector: () => ({ isConnected: true, querySelectorAll: () => [] }), visibilityState: 'visible', addEventListener() {}, removeEventListener() {} },
+      MutationObserver: class { constructor(f) { observed.push(f); } observe() {} disconnect() {} },
+      setInterval: (f) => { intervals.push(f); return intervals.length; }, clearInterval() {}, setTimeout: (f) => f(),
+      chrome: { runtime: { sendMessage: (m) => sent.push(m), lastError: null },
+        storage: { local: { get: (k, cb) => cb(k === 'config' ? { config } : {}) }, onChanged: { addListener() {} } } }
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'content', 'common.js'), 'utf8'), ctx);
+    ctx.window.VSCapture.start({ platform: 'rumble', containerSelector: '#x', messageSelector: 'li', extract: (el) => ({ id: el.id, user: 'anna', text: el.text }) });
+    intervals[0]();
+    now += 10000; // the start grace period is over
+    const row = (id, text) => ({ id, text, nodeType: 1, matches: () => true });
+    observed[0]([{ addedNodes: [row('a', 'hello'), row('b', '!voices')] }]);
+    return sent.filter((m) => m.type === 'chat').map((m) => m.text);
+  };
+  const reply = { words: ['hello'], text: 'x' };
+  assert.deepStrictEqual(run({ enabled: true, bot: { replies: [reply] } }), ['!voices']);
+  assert.deepStrictEqual(run({ enabled: true, bot: { replies: [Object.assign({ bang: false }, reply)] } }), ['hello', '!voices']);
+  assert.deepStrictEqual(run({ enabled: true, bot: { replies: [Object.assign({ bang: false, on: false }, reply)] } }), ['!voices'], 'switched off');
+});
+
+test('a chat page loads lib/shared.js without lib/bot.js (manifest): it still works there', () => {
+  const vm = require('vm'), fs = require('fs'), path = require('path');
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'extension', 'manifest.json'), 'utf8'));
+  assert.ok(manifest.content_scripts.some((c) => c.js.includes('lib/shared.js') && !c.js.includes('lib/bot.js')), 'the case this test is about');
+  const ctx = vm.createContext({});
+  ctx.self = ctx;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'lib', 'shared.js'), 'utf8'), ctx);
+  assert.strictEqual(typeof ctx.VSShared.parseEmoteGroups, 'function');
+  assert.ok(ctx.VSShared.parseEmoteGroups('RumbleChat({items:[{id:1,title:"A Emotes",emotes:[{name:"x",file:"f.png"}]}]})').groups);
 });

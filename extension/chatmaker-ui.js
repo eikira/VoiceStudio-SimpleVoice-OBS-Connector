@@ -243,11 +243,19 @@
   }
 
   // ---------------------------------------------------------------- tabs made from the fields
+  // Shown in 6. Behavior + Spamguard (tab Names + words) instead of the Filters tab; "ignore" is merged into the
+  // extension's one list of ignored names, which are dropped before they reach the overlay.
+  var SPAMGUARD = { ignore: true, block: true };
+  function buildSpamguard() {
+    var host = $('cmSpamHost');
+    host.textContent = '';
+    V.FIELDS.filter(function (f) { return f.k === 'block'; }).forEach(function (f) { var c = ctls[f.k] = makeControl(f); host.appendChild(c.row); });
+  }
   function buildTab(pane, tab, intro) {
     pane.textContent = '';
     if (intro) pane.appendChild(intro);
     var groups = {};
-    V.FIELDS.filter(function (f) { return f.tab === tab && f.t !== 'rows' && !f.inRows; }).forEach(function (f) {
+    V.FIELDS.filter(function (f) { return f.tab === tab && f.t !== 'rows' && !f.inRows && !SPAMGUARD[f.k]; }).forEach(function (f) {
       var c = ctls[f.k] = makeControl(f), host = pane;
       if (f.group) {
         if (!groups[f.group]) {
@@ -449,7 +457,7 @@
     linesIntro.appendChild(el('p', 'note', 'Each line below is one line of the message and has a left (L), a center (C) and a right (R) section. Drag the pieces between sections and lines, use the arrows, or hide what you do not need. Pieces in one section stand in the order you give them. Amount shows on donations only. Time and badges can sit anywhere: put Time after Name, or on its own line. T M B on each piece puts it at the top, middle or bottom of its line. The avatar’s place is chosen in the first row: in the lines, or left or right of the message. How things look is set under Look.'));
     buildPresets($('cmPresets'));
     buildTab($('cmLines'), 'lines', linesIntro); rowsUI.mount(rowsHost);
-    buildTab($('cmLook'), 'look'); buildTab($('cmMotion'), 'motion'); buildTab($('cmFilters'), 'filters'); buildTab($('cmDonations'), 'donations');
+    buildTab($('cmLook'), 'look'); buildTab($('cmMotion'), 'motion'); buildTab($('cmFilters'), 'filters'); buildTab($('cmDonations'), 'donations'); buildSpamguard();
     $('cmDel').addEventListener('change', function () { chat.removeDeleted = $('cmDel').checked; refresh(); });
     $('savePreset').addEventListener('click', saveAsOpen);
     $('saveAsOk').addEventListener('click', saveAsDone);

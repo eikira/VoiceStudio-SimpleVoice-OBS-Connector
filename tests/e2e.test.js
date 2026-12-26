@@ -139,6 +139,16 @@ test('SimpleVoice OBS relay: the first extension keeps its OBS address, New ID c
   } finally { R.stop(); }
 });
 
+test('SimpleVoice OBS relay: the follows for the shout-outs are asked with a signed address that carries a query', { skip: process.env.RELAY_BIN_SV ? false : 'RELAY_BIN_SV is not set' }, async () => {
+  const R = await start(process.env.RELAY_BIN_SV, path.join('SimpleVoiceOBS', 'pairing-secret.txt'));
+  try {
+    const r = await S.relayFetch(R.secret, R.base + '/v1/follows?since=0');
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(await r.json(), { ok: true, seq: 0, items: [] }, 'no platform connected: no follows yet');
+    assert.strictEqual((await fetch(R.base + '/v1/follows?since=0')).status, 401);
+  } finally { R.stop(); }
+});
+
 const noFfmpeg = require('node:child_process').spawnSync('ffmpeg', ['-version']).status !== 0;
 test('SimpleVoice OBS relay: a signed upload with a body hash, then the clip is listed', { skip: !process.env.RELAY_BIN_SV ? 'RELAY_BIN_SV is not set' : noFfmpeg ? 'ffmpeg is not installed' : false }, async () => {
   const R = await start(process.env.RELAY_BIN_SV, path.join('SimpleVoiceOBS', 'pairing-secret.txt'));

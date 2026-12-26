@@ -4,6 +4,22 @@ if (/^\/live_chat/.test(location.pathname)) VSCapture.start({
   containerSelector: 'yt-live-chat-item-list-renderer #items',
   messageSelector: 'yt-live-chat-text-message-renderer, yt-live-chat-paid-message-renderer, yt-live-chat-paid-sticker-renderer, yt-live-chat-membership-item-renderer, ytd-sponsorships-live-chat-gift-purchase-announcement-renderer',
   deleted: function (el) { return el.hasAttribute('is-deleted'); },
+  // for the chat bot: the video of this chat, its chat box and send button. The chat inside a stream page has no
+  // video id in its own address: it is taken from the page around it.
+  room: function () {
+    var own = /[?&]v=([\w-]+)/.exec(location.search);
+    if (own) return own[1];
+    try {
+      var top = window.top.location;
+      var m = /[?&]v=([\w-]+)/.exec(top.search) || /\/(?:live|video)\/([\w-]+)/.exec(top.pathname);
+      if (m) return m[1];
+    } catch (e) { /* the chat sits in a page of another site */ }
+    return '';
+  },
+  compose: function () {
+    var box = document.querySelector('yt-live-chat-text-input-field-renderer #input');
+    return box ? { input: box, button: document.querySelector('yt-live-chat-message-input-renderer #send-button button'), kind: 'editable' } : null;
+  },
   // for the chat overlay (Settings > Chatmaker): where the name, the message, the badges and the avatar are
   rich: { name: '#author-name', body: '#message', badge: 'yt-live-chat-author-badge-renderer', avatar: '#author-photo img' },
   extract: function (el) {
@@ -24,16 +40,15 @@ if (/^\/live_chat/.test(location.pathname)) VSCapture.start({
   // the reader does not use them; the relay checks the owner.
   probe: function (el) {
     var out = [];
-    function q(s) { return '"' + String(s || '').replace(/\s+/g, ' ').trim().slice(0, 60) + '"'; }
     out.push(el.querySelector('#author-name') ? { part: 'name', detail: 'found in #author-name' } : { part: 'name', detail: 'MISSING: no #author-name', odd: true });
     out.push(el.querySelector('#message') ? { part: 'message', detail: 'found in #message' } : { part: 'message', detail: 'MISSING: no #message', odd: true });
     var type = el.getAttribute('author-type');
-    if (type) out.push({ part: 'roles', detail: 'author-type ' + q(type) + ' (written down only; not used for permissions)' });
+    if (type) out.push({ part: 'roles', detail: 'author-type ' + VSCapture.quote(type) + ' (written down only; not used for permissions)' });
     var badges = el.querySelectorAll('yt-live-chat-author-badge-renderer');
     if (!badges.length && !type) out.push({ part: 'roles', detail: 'no badges on the row' });
     Array.prototype.forEach.call(badges, function (b) {
       var label = b.getAttribute('aria-label') || (b.querySelector('img') ? b.querySelector('img').getAttribute('alt') : '') || b.getAttribute('type') || '';
-      out.push({ part: 'roles', detail: 'badge ' + q(String(label).replace(/\(.*\)/, '')) + ' (written down only; not used for permissions)' });
+      out.push({ part: 'roles', detail: 'badge ' + VSCapture.quote(String(label).replace(/\(.*\)/, '')) + ' (written down only; not used for permissions)' });
     });
     out.push(el.querySelector('#timestamp') ? { part: 'time', detail: 'found in #timestamp' } : { part: 'time', detail: 'not on the row (the time the extension saw it is used)' });
     return out;

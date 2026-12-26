@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VoiceStudio+SimpleVoice OBS Connector",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "Reads chat commands like !voice aloud with a different voice per command, made by VoiceStudio or SimpleVoice OBS, through an OBS browser source. Free and open source (GPL-3.0-or-later).",
   "permissions": [
     "storage",
@@ -43,9 +43,27 @@
   "content_scripts": [
     {
       "matches": [
+        "https://www.twitch.tv/*",
+        "https://www.youtube.com/live_chat?*",
+        "https://studio.youtube.com/live_chat?*",
+        "https://rumble.com/*",
+        "https://www.rumble.com/*",
+        "https://kick.com/*",
+        "https://www.kick.com/*"
+      ],
+      "js": [
+        "content/awake.js"
+      ],
+      "world": "MAIN",
+      "all_frames": true,
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
         "https://www.twitch.tv/*"
       ],
       "js": [
+        "content/send.js",
         "content/common.js",
         "content/twitch.js"
       ],
@@ -58,6 +76,7 @@
       ],
       "js": [
         "lib/shared.js",
+        "content/send.js",
         "content/common.js",
         "content/youtube.js"
       ],
@@ -71,6 +90,7 @@
       ],
       "js": [
         "lib/shared.js",
+        "content/send.js",
         "content/common.js",
         "content/rumble.js"
       ],
@@ -83,6 +103,7 @@
         "https://www.kick.com/*"
       ],
       "js": [
+        "content/send.js",
         "content/common.js",
         "content/kick.js"
       ],

@@ -123,6 +123,31 @@
     });
   }
 
+  // The chat bot writes only in the chats switched on here (or on its tabs in the settings).
+  var botSig = '';
+  function refreshBot() {
+    chrome.runtime.sendMessage({ type: 'botstatus' }, function (res) {
+      if (chrome.runtime.lastError || !res || !res.ok) return;
+      var show = res.used && res.chats.length > 0;
+      $('botBox').hidden = !show;
+      var sig = JSON.stringify(res.chats);
+      if (!show || sig === botSig) return;
+      botSig = sig;
+      var box = $('botChats');
+      box.textContent = '';
+      res.chats.forEach(function (c) {
+        var l = document.createElement('label'), cb = document.createElement('input');
+        l.className = 'inline';
+        cb.type = 'checkbox'; cb.checked = c.armed;
+        cb.addEventListener('change', function () {
+          chrome.runtime.sendMessage({ type: 'botarm', key: c.key, on: cb.checked }, function () { void chrome.runtime.lastError; botSig = ''; refreshBot(); });
+        });
+        l.append(cb, document.createTextNode(window.VSBot.PLATFORM_NAMES[c.platform] + ': ' + c.room));
+        box.appendChild(l);
+      });
+    });
+  }
+
   $('enabled').addEventListener('change', function () {
     chrome.storage.local.get('config').then(function (res) {
       var c = Object.assign({}, S.DEFAULTS, res.config || {});
@@ -131,7 +156,7 @@
     });
   });
   // "Clear" clears nothing here: it opens the list in Settings
-  $('emClear').addEventListener('click', function () { chrome.tabs.create({ url: chrome.runtime.getURL('options.html#behavior') }); window.close(); });
+  $('emClear').addEventListener('click', function () { chrome.tabs.create({ url: chrome.runtime.getURL('options.html#behavior/loader') }); window.close(); });
   $('settings').addEventListener('click', function () { chrome.runtime.openOptionsPage(); window.close(); });
   // ---- the five OBS address buttons: copy the address; a small chain shows whether an OBS page is connected ----
   var CHAIN_ON = '<svg viewBox="0 0 16 16" fill="none" stroke="#2e9e4f" stroke-width="2" stroke-linecap="round"><rect x="1.5" y="5.5" width="8" height="5" rx="2.5"/><rect x="6.5" y="5.5" width="8" height="5" rx="2.5"/></svg>';
@@ -201,12 +226,13 @@
   chrome.runtime.sendMessage({ type: 'updatecheck' }, function () { void chrome.runtime.lastError; showUpdate(); });
   showUpdate();
 
-  $('version').textContent = chrome.runtime.getManifest().version;
+  $('version').textContent = chrome.runtime.getManifest().version_name || chrome.runtime.getManifest().version;
   gateCheck(true);
   refreshUrls(true);
   refresh();
   refreshChat();
-  setInterval(function () { refresh(); refreshChat(); gateCheck(false); voiceCheck(); paintUrls(); }, 3000);
+  refreshBot();
+  setInterval(function () { refresh(); refreshChat(); refreshBot(); gateCheck(false); voiceCheck(); paintUrls(); }, 3000);
   voiceCheck();
   setInterval(function () { refreshUrls(false); }, 6000);
 })();

@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const S = require(path.join(__dirname, '..', 'extension', 'lib', 'shared.js'));
 const vm = require('vm');
 
 const dir = path.join(__dirname, '..', 'extension');
@@ -27,6 +28,7 @@ function make(cfgPatch, opts) {
   const calls = [];   // [{ url, auth }] every call to the relay
   let relaySecret = 'secretsecretsecretsecret12';
   let n2 = 0;
+  const typed = []; // what the chat bot asked a chat page to type
   let roleCalls = 0;
   const styleCalls = [];
   const rolePlatforms = [];
@@ -34,7 +36,8 @@ function make(cfgPatch, opts) {
   const chrome = {
     storage: { local: area('local'), session: area('session'), onChanged: { addListener() {} } },
     runtime: { id: 'x', onMessage: { addListener: (f) => { listener = f; } }, onInstalled: { addListener: (f) => { installedFn = f; } }, onStartup: { addListener() {} }, getManifest: () => ({ version: '0' }) },
-    action: { setBadgeText() {}, setBadgeBackgroundColor() {}, setTitle() {} }, scripting: {}, tabs: { onUpdated: { addListener() {} }, query: async () => [] },
+    action: { setBadgeText() {}, setBadgeBackgroundColor() {}, setTitle() {} }, scripting: {}, tabs: { onUpdated: { addListener() {} }, query: async () => [],
+      sendMessage: async (tab, msg, o) => { typed.push({ tab, msg, frame: o.frameId }); return opts.typeResult ? opts.typeResult(msg) : { ok: true }; } },
     permissions: { contains: async () => true }
   };
   const ok = (body) => ({ ok: true, status: 200, json: async () => body });
@@ -75,19 +78,21 @@ function make(cfgPatch, opts) {
       if (url.endsWith('/v1/alerts/newid')) { const w = JSON.parse(o.body).which, id = 'new' + String(++n2).padStart(8, '0'); if (w === 'global') { urlState.global = id; urlState.taken = true; } else urlState.ids[w] = id; return reply(); }
       return reply();
     }
+    if (url.includes('/v1/follows')) return opts.follows ? ok(opts.follows(url)) : { ok: false, status: 404, json: async () => ({}) };
     if (url.includes('/send')) { posts.push(JSON.parse(o.body)); return ok({ ok: true, listeners: 1 }); }
     return { ok: false, status: 404, json: async () => ({}) };
   }
   const ctx = vm.createContext({ chrome, fetch, self: {}, crypto: require('crypto').webcrypto, TextEncoder, Uint8Array, ArrayBuffer, Response, FormData, Blob, console, setTimeout, clearTimeout, AbortController, Promise, Date, Map, Array, Object, JSON, String, Number, Math, URL });
   vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'emoji.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'chatmaker.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'bot.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'lib', 'shared.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'background.js'), 'utf8'), ctx);
   let n = 0;
   const chat = (platform, user, text, badges) => new Promise((r) => listener({ type: 'chat', platform, user, text, badges, id: String(++n) }, { id: 'x' }, r));
   const lastError = () => (store.session.stats && store.session.stats.lastError) || '';
   const status = async (platform) => { listener({ type: 'chatstatus', platform, listening: true, seen: 0, last: '' }, { id: 'x', tab: { id: 1 }, frameId: 0 }, () => {}); };
-  return { listener: (m, s, r) => listener(m, s, r), chat, status, posts, calls, setRelaySecret: (v) => { relaySecret = v; }, lastError, installed: () => installedFn(), roleCalls: () => roleCalls, rolePlatforms, urlState, store, styleCalls };
+  return { typed, listener: (m, s, r) => listener(m, s, r), chat, status, posts, calls, setRelaySecret: (v) => { relaySecret = v; }, lastError, installed: () => installedFn(), roleCalls: () => roleCalls, rolePlatforms, urlState, store, styleCalls };
 }
 
 test('subscribers-only voice: subscriber and admin are read, others are refused with a reason', async () => {
@@ -666,4 +671,407 @@ test('rumble raid: SimpleVoice gets the event, after the donation voice; VoiceSt
   assert.strictEqual(ev.kind, 'raid'); assert.strictEqual(ev.name, 'Raider'); assert.ok(ev.id.startsWith('rumble-raid-Raider-'));
   assert.strictEqual((await run({})).filter((c) => c.url.includes('/v1/alerts/event')).length, 1, 'also without the donation voice');
   assert.strictEqual((await run({ engine: 'voicestudio' })).length, 0);
+});
+
+// ---- the chat bot -----------------------------------------------------------------------------------------------------
+const botCfg = (bot, patch) => Object.assign({ bot, mappings: [{ command: 'paul', voice: 'anna' }, { command: 'dwarf', voice: 'bob' }] }, patch || {});
+const settle = (ms) => new Promise((r) => setTimeout(r, ms || 60));
+const VOICES = { words: ['voices'], text: 'Voices: {voices}' };
+
+// A chat page of one channel: its heartbeat, its lines and the switch.
+function chatPage(h, platform, room, tab) {
+  const sender = { id: 'x', tab: { id: tab || 7 }, frameId: 0 };
+  let n = 0;
+  return {
+    status: async () => { h.listener({ type: 'chatstatus', platform, room, listening: true, seen: 0, last: '' }, sender, () => {}); await settle(); },
+    arm: (on) => new Promise((r) => h.listener({ type: 'botarm', key: platform + ':' + room, on: on !== false }, { id: 'x' }, r)),
+    say: async (user, text, badges) => {
+      await new Promise((r) => h.listener({ type: 'chat', platform, room, user, text, badges, id: platform + room + (tab || 7) + '-' + (++n) }, sender, r));
+      await settle();
+    },
+    now: (item) => new Promise((r) => h.listener({ type: 'botnow', item }, { id: 'x' }, r))
+  };
+}
+const typedTexts = (h) => h.typed.map((t) => t.msg.text);
+
+test('chat bot: a command is answered only in a chat that is switched on, in the tab it came from', async () => {
+  const h = make(botCfg({ replies: [VOICES] }));
+  const own = chatPage(h, 'rumble', 'popup 1'), other = chatPage(h, 'rumble', 'popup 2', 8);
+  await own.status();
+  await own.arm(false);
+  await own.say('viewer', '!voices');
+  assert.strictEqual(h.typed.length, 0, 'unticked');
+  await other.arm(false);
+  await own.arm();
+  await other.say('viewer2', '!voices');
+  assert.strictEqual(h.typed.length, 0, 'the unticked chat stays silent');
+  await own.say('viewer3', '!voices');
+  assert.deepStrictEqual(typedTexts(h), ['Voices: !paul, !dwarf']);
+  assert.strictEqual(h.typed[0].tab, 7);
+  assert.strictEqual(h.typed[0].msg.room, 'popup 1');
+  assert.strictEqual(h.posts.length, 0, 'nothing is spoken');
+  await own.say('viewer4', '!paul hello');
+  assert.strictEqual(h.posts.length, 1, 'voice commands work as before');
+});
+
+test('chat bot: its own line is never a command and never read; hidden from the overlay only when asked', async () => {
+  const CHAT = 'chatabcdefghijklmnopq1';
+  const h = make(botCfg({ replies: [{ words: ['list'], text: '{voices} are on' }] }, { readAll: true, allVoice: 'anna', allIgnoreBang: false, allCooldownSec: 0, chat: { on: true, id: CHAT } }), { info: { protocol: 6 } });
+  const page = chatPage(h, 'rumble', 'popup 1');
+  await page.status();
+  await page.arm();
+  await page.say('viewer', '!list');
+  assert.deepStrictEqual(typedTexts(h), ['!paul, !dwarf are on']);
+  const before = h.posts.filter((p) => p.kind !== 'chatline').length;
+  const overlayBefore = h.posts.filter((p) => p.kind === 'chatline').length;
+  h.listener({ type: 'chat', platform: 'rumble', room: 'popup 1', user: 'Streamer', text: '!paul, !dwarf are on', badges: [], id: 'own1', rich: { c: '', a: '', b: [], p: ['!paul, !dwarf are on'] } }, { id: 'x', tab: { id: 7 }, frameId: 0 }, () => {});
+  await settle(150);
+  assert.strictEqual(h.posts.filter((p) => p.kind !== 'chatline').length, before, 'the line starting with !paul did not use the voice and was not read');
+  assert.strictEqual(h.posts.filter((p) => p.kind === 'chatline').length, overlayBefore + 1, 'it is in the chat overlay');
+
+  const hidden = make(botCfg({ replies: [{ words: ['list'], text: 'the list', hide: true, hideCmd: true }] }, { readAll: true, allVoice: 'anna', allIgnoreBang: false, chat: { on: true, id: CHAT } }), { info: { protocol: 6 } });
+  const p2 = chatPage(hidden, 'rumble', 'popup 1');
+  await p2.status();
+  await p2.arm();
+  const line = (user, text, id) => new Promise((r) => hidden.listener({ type: 'chat', platform: 'rumble', room: 'popup 1', user, text, badges: [], id, rich: { c: '', a: '', b: [], p: [text] } }, { id: 'x', tab: { id: 7 }, frameId: 0 }, r));
+  await line('viewer', '!list', 'h1');
+  await settle();
+  await line('Streamer', 'the list', 'h2');
+  await settle(150);
+  assert.deepStrictEqual(typedTexts(hidden), ['the list']);
+  assert.strictEqual(hidden.posts.length, 0, 'neither the command nor the reply reaches the overlay or the voice');
+});
+
+test('chat bot: the spam guard and the level of a reply', async () => {
+  const h = make(botCfg({ replies: [{ words: ['a'], text: 'aa' }, { words: ['vip'], text: 'for subs', access: 'subs' }], spam: { viewer: 30, command: 0 } }));
+  const page = chatPage(h, 'rumble', 'popup 1');
+  await page.status();
+  await page.arm();
+  await page.say('v1', '!a');
+  await page.say('v1', '!a please');
+  assert.deepStrictEqual(typedTexts(h), ['aa'], 'the same viewer has to wait');
+  await page.say('v2', '!vip', []);
+  assert.strictEqual(h.typed.length, 1, 'not a subscriber');
+  await page.say('v3', '!vip', ['subscriber']);
+  assert.deepStrictEqual(typedTexts(h), ['aa', 'for subs']);
+});
+
+test('chat bot: a greeting without "!" is answered, a greeting for somebody else is not; a hidden voice still speaks', async () => {
+  const h = make({ bot: { replies: [{ bang: false, words: ['hello', 'good morning'], text: 'Welcome {user}, voices: {voices}' }], spam: { viewer: 0, command: 0 } },
+    mappings: [{ command: 'paul', voice: 'anna' }, { command: 'secret', voice: 'bob', unlisted: true }] });
+  const page = chatPage(h, 'rumble', 'popup 1');
+  await page.status();
+  await page.say('anna', 'hello Mike');
+  await page.say('anna', '!hello');
+  assert.strictEqual(h.typed.length, 0);
+  await page.say('anna', 'Hello!');
+  await page.say('bob', 'good morning');
+  assert.deepStrictEqual(typedTexts(h), ['Welcome @anna, voices: !paul', 'Welcome @bob, voices: !paul']);
+  assert.strictEqual(h.posts.length, 0);
+  await page.say('bob', '!secret hi');
+  assert.strictEqual(h.posts.length, 1);
+});
+
+test('chat bot: three commands of one reply, the owner and listed names are not slowed down; others are', async () => {
+  const reply = { words: ['first', 'middle', 'last'], text: 'answer' };
+  const run = async (user, badges, free) => {
+    const h = make(botCfg({ replies: [reply], spam: { free: free || '' } }));
+    const page = chatPage(h, 'rumble', 'popup 1');
+    await page.status();
+    for (const w of reply.words) await page.say(user, '!' + w, badges);
+    return h.typed.length;
+  };
+  assert.strictEqual(await run('viewer', []), 1, 'a viewer waits (cooldown per viewer and per command)');
+  assert.strictEqual(await run('TheBoss', ['admin']), 3, 'Rumble: the owner badge');
+  assert.strictEqual(await run('thechannel', []), 3, 'the relay says it is the channel owner');
+  assert.strictEqual(await run('Alt', [], 'mod\nalt'), 3, 'a listed name');
+});
+
+test('chat bot: each reply and timed message speaks with its own voice for the program in use; the "@" only when asked', async () => {
+  const voice = { simplevoice: 'own-sv', voicestudio: 'own-vs' };
+  const h = make(botCfg({ replies: [{ words: ['hi'], text: '@{user} try !paul', speak: true, voice }, { words: ['at'], text: '@{user} hi', speak: true, sayAt: true }, { words: ['list'], text: '{voices}', speak: true, comma: false }], spam: { viewer: 0, command: 0 } }, { botVoice: 'shared' }));
+  const page = chatPage(h, 'kick', 'me');
+  await page.status();
+  await page.say('Anna', '!hi');
+  await page.say('Anna', '!at');
+  await page.say('Anna', '!list');
+  await settle(100);
+  assert.deepStrictEqual(typedTexts(h), ['@Anna try !paul', '@Anna hi', '!paul !dwarf'], 'the chat shows the "@"');
+  assert.deepStrictEqual(h.posts.map((p) => [p.voice, p.text]), [['own-sv', 'Anna try paul'], ['shared', '@Anna hi'], ['shared', 'paul dwarf']]);
+  const n = await page.now({ text: 'Join @us', speak: true, voice: { simplevoice: 'timed-voice' } });
+  await settle(100);
+  assert.ok(n.ok);
+  assert.deepStrictEqual(h.posts.slice(-1).map((p) => [p.voice, p.text]), [['timed-voice', 'Join us']]);
+});
+
+// A notice row of the chat page (subscription, gift).
+function notice(h, platform, room, user, don, tab) {
+  return new Promise((r) => h.listener({ type: 'chat', platform, room, user, text: '', badges: [], id: 'n' + Math.random(), don }, { id: 'x', tab: { id: tab || 7 }, frameId: 0 }, r)).then(() => settle(120));
+}
+
+test('shout-outs: a subscription or gift in a ticked chat gets its line there; off, unticked or ignored gets none', async () => {
+  const shout = { sub: { on: true, text: 'Thanks for subscribing, {user}!' }, gift: { on: true, text: '{user} gifted {count} subs!', speak: true, voice: { simplevoice: 'giftvoice' } } };
+  const h = make(botCfg({ shout }, { ignoredNames: 'Nightbot' }));
+  const page = chatPage(h, 'rumble', 'popup 1');
+  await page.status();
+  await notice(h, 'rumble', 'popup 1', 'Anna', { kind: 'sub' });
+  await notice(h, 'rumble', 'popup 1', 'Ben', { kind: 'gifted', count: 5 });
+  await notice(h, 'rumble', 'popup 1', 'Nightbot', { kind: 'sub' });
+  await notice(h, 'rumble', 'popup 1', 'Carl', { kind: 'rant', text: '$5' });
+  await settle(150);
+  assert.deepStrictEqual(typedTexts(h), ['Thanks for subscribing, @Anna!', '@Ben gifted 5 subs!']);
+  assert.ok(h.typed.every((t) => t.tab === 7));
+  assert.deepStrictEqual(h.posts.filter((p) => p.voice === 'giftvoice').map((p) => p.text), ['Ben gifted 5 subs!'], 'spoken with its own voice, without the "@"');
+  await page.arm(false);
+  await notice(h, 'rumble', 'popup 1', 'Dora', { kind: 'sub' });
+  const off = make(botCfg({}));
+  const p2 = chatPage(off, 'rumble', 'popup 1');
+  await p2.status();
+  await notice(off, 'rumble', 'popup 1', 'Anna', { kind: 'sub' });
+  assert.strictEqual(h.typed.length, 2, 'unticked chat');
+  assert.strictEqual(off.typed.length, 0, 'shout-outs are off to begin with');
+});
+
+test('shout-outs: "Collect" names everybody of that time in one line; the limit per minute makes a line wait, never drops it', async () => {
+  const h = make(botCfg({ shout: { sub: { on: true, text: 'Welcome {user}!', collect: true, collectSec: 5 } }, spam: { perMinute: 1 } }));
+  const page = chatPage(h, 'youtube', 'vid1');
+  await page.status();
+  await notice(h, 'youtube', 'vid1', '@anna', { kind: 'sub' });
+  await notice(h, 'youtube', 'vid1', 'ben', { kind: 'sub' });
+  await notice(h, 'youtube', 'vid1', 'ben', { kind: 'sub' });
+  assert.strictEqual(h.typed.length, 0, 'still collecting');
+  const s = h.store.session.botShout;
+  assert.strictEqual(s.length, 1);
+  s[0].due = Date.now() - 1; // the collecting time is over
+  await settle(1100);
+  await page.status();
+  await settle(200);
+  assert.deepStrictEqual(typedTexts(h), ['Welcome @anna, @ben!']);
+  await notice(h, 'youtube', 'vid1', 'carl', { kind: 'sub' });
+  h.store.session.botShout[0].due = Date.now() - 1;
+  await settle(1100);
+  await page.status();
+  await settle(200);
+  assert.strictEqual(h.typed.length, 1, 'the limit per minute is used up');
+  assert.strictEqual(h.store.session.botShout.length, 1, 'the line waits');
+  assert.ok(h.store.session.botShout[0].due > Date.now() + 50000, 'until a place is free');
+  h.store.session.botShout = []; // nothing left waiting: the next run stops its timer
+  await settle(1100);
+  await page.status();
+  await settle(200);
+});
+
+test('shout-outs: follows come from SimpleVoice OBS; the first answer only sets the starting point', async () => {
+  let seq = 3;
+  const items = [{ seq: 1, platform: 'rumble', name: 'old1' }, { seq: 2, platform: 'rumble', name: 'old2' }, { seq: 3, platform: 'kick', name: 'old3' }];
+  const asked = [];
+  const h = make(botCfg({ shout: { follow: { on: true, text: 'Thanks for the follow, {user}!' } } }), {
+    follows: (url) => { const since = +new URL(url).searchParams.get('since'); asked.push(since); return { ok: true, seq, items: items.filter((i) => i.seq > since) }; }
+  });
+  const page = chatPage(h, 'rumble', 'popup 1');
+  await page.status();
+  await settle(300);
+  assert.deepStrictEqual(asked, [0]);
+  assert.strictEqual(h.typed.length, 0, 'nobody who followed before is greeted');
+  items.push({ seq: 4, platform: 'rumble', name: 'NewFan' }, { seq: 5, platform: 'twitch', name: 'NoChatOpen' });
+  seq = 5;
+  await settle(3100);
+  await page.status();
+  await settle(400);
+  assert.deepStrictEqual(asked, [0, 3]);
+  assert.deepStrictEqual(typedTexts(h), ['Thanks for the follow, @NewFan!'], 'Twitch has no open chat: nothing written there');
+  h.store.local.config.bot.shout.follow.on = false; // ends the asking every 3 seconds (else it runs while the chat counts as open)
+  await settle(3300);
+});
+
+test('chat bot: a spoken text reads its links in full only when ticked', async () => {
+  const h = make(botCfg({}, { botVoice: 'v' }));
+  const page = chatPage(h, 'kick', 'me');
+  await page.status();
+  await page.now({ text: 'Shop: https://www.example.org/shop', speak: true });
+  await page.now({ text: 'Shop: https://www.example.org/shop', speak: true, links: true });
+  await page.now({ text: 'Shop: https://www.example.org/shop', speak: true, links: true, scheme: true });
+  await settle(150);
+  assert.deepStrictEqual(h.posts.map((p) => p.text), ['Shop: link', 'Shop: double u double u double u dot example dot org slash shop', 'Shop: h t t p s colon slash slash double u double u double u dot example dot org slash shop']);
+});
+
+test('timed messages have their own shared voice; an older setup keeps the one it had for both', async () => {
+  const old = S.sanitizeConfig({ engine: 'simplevoice', overlayId: 'abcdefgh', botVoice: 'narrator', botVoiceName: 'Narrator' }, 'abcdefgh').config;
+  assert.strictEqual(old.botTimedVoice, 'narrator');
+  assert.strictEqual(old.botTimedVoiceName, 'Narrator');
+  assert.strictEqual(S.sanitizeConfig({ overlayId: 'abcdefgh', botVoice: 'narrator', botTimedVoice: '' }, 'abcdefgh').config.botTimedVoice, '', 'emptied on purpose');
+  const before = make(botCfg({}, { botVoice: 'oldvoice' })); // saved by 0.5.3: no botTimedVoice
+  const bp = chatPage(before, 'kick', 'me');
+  await bp.status();
+  await bp.now({ text: 'Old timed', speak: true, kind: 'timed' });
+  await settle(150);
+  assert.deepStrictEqual(before.posts.map((p) => p.voice), ['oldvoice'], 'the voice it had is kept for timed messages');
+  assert.strictEqual(S.withDefaults({ botVoice: 'v', profiles: { voicestudio: { botVoice: 'w' } } }).profiles.voicestudio.botTimedVoice, 'w', 'and in the other program');
+  const h = make(botCfg({}, { botVoice: 'replyvoice', botTimedVoice: 'timedvoice' }));
+  const page = chatPage(h, 'kick', 'me');
+  await page.status();
+  await page.now({ text: 'Follow us', speak: true, kind: 'timed' });
+  await page.now({ text: 'A reply', speak: true });
+  await settle(150);
+  assert.deepStrictEqual(h.posts.map((p) => [p.voice, p.text]), [['timedvoice', 'Follow us'], ['replyvoice', 'A reply']]);
+});
+
+test('chat bot: the cooldown per command counts per platform', async () => {
+  const h = make(botCfg({ replies: [VOICES], spam: { viewer: 0, command: 30 } }));
+  const t = chatPage(h, 'twitch', 'me'), k = chatPage(h, 'kick', 'me', 8);
+  await t.status();
+  await k.status();
+  await t.arm();
+  await k.arm();
+  await t.say('v1', '!voices');
+  await t.say('v2', '!voices');
+  await k.say('v3', '!voices');
+  assert.deepStrictEqual(h.typed.map((x) => x.tab), [7, 8], 'one answer in each chat');
+});
+
+test('chat bot: two open copies of one chat give one answer', async () => {
+  const h = make(botCfg({ replies: [VOICES] }));
+  const popup = chatPage(h, 'rumble', 'popup 1'), page = chatPage(h, 'rumble', 'v123', 8);
+  await popup.status();
+  await page.status();
+  await popup.arm();
+  await page.arm();
+  await page.say('viewer', '!voices');
+  await popup.say('viewer', '!voices');
+  assert.strictEqual(h.typed.length, 1);
+});
+
+test('chat bot: the reply is also spoken with the chosen voice, without the "!"', async () => {
+  const h = make(botCfg({ replies: [Object.assign({ speak: true }, VOICES)] }, { botVoice: 'narrator' }));
+  const page = chatPage(h, 'kick', 'me');
+  await page.status();
+  await page.arm();
+  await page.say('viewer', '!voices');
+  await settle(100);
+  assert.strictEqual(h.posts.length, 1);
+  assert.strictEqual(h.posts[0].text, 'Voices: paul, dwarf');
+  assert.strictEqual(h.posts[0].voice, 'narrator');
+});
+
+test('chat bot: "Send now" writes into every switched-on chat of the ticked platforms, and says when none is', async () => {
+  const h = make(botCfg({}));
+  const r = chatPage(h, 'rumble', 'popup 1'), t = chatPage(h, 'twitch', 'me', 8);
+  await r.status();
+  await t.status();
+  await r.arm(false);
+  await t.arm(false);
+  let res = await r.now({ text: 'hello' });
+  assert.match(res.error, /No open chat is switched on/);
+  await r.arm();
+  await t.arm();
+  res = await r.now({ text: 'hello', plats: { twitch: false } });
+  assert.deepStrictEqual(res.results.map((x) => x.platform + ':' + x.ok), ['rumble:true']);
+  assert.deepStrictEqual(typedTexts(h), ['hello']);
+  res = await r.now({ text: 'x'.repeat(191) });
+  assert.match(res.error, /longer than 190/);
+  res = await r.now({ text: '/ban someone' });
+  assert.match(res.error, /cannot start with/);
+});
+
+test('chat bot: a chat page that refuses is reported', async () => {
+  const h = make(botCfg({ replies: [VOICES] }), { typeResult: () => ({ ok: false, why: 'no chat box on this page (are you logged in?)' }) });
+  const page = chatPage(h, 'youtube', 'abc123');
+  await page.status();
+  await page.arm();
+  await page.say('viewer', '!voices');
+  assert.match(h.lastError(), /Chat bot \(YouTube\): no chat box/);
+});
+
+test('chat bot: a timed message is written once when due, and again only after its interval', async () => {
+  const h = make(botCfg({ timed: { on: true, every: 10, start: 0, quiet: 0, lines: 0, items: [{ text: 'Follow!' }, { text: 'Discord!' }] } }));
+  const page = chatPage(h, 'twitch', 'me');
+  await page.arm(false);
+  await page.status();
+  assert.strictEqual(h.typed.length, 0, 'not in an unticked chat');
+  await page.arm();
+  await settle(100);
+  assert.deepStrictEqual(typedTexts(h), ['Follow!']);
+  await page.status();
+  await page.say('viewer', 'hi');
+  await settle(100);
+  assert.strictEqual(h.typed.length, 1, 'the next one is due in 10 minutes');
+  assert.strictEqual(h.store.session.botTimed.twitch.rot, 1);
+});
+
+test('chat bot: a timed message stays due while somebody is typing in the box', async () => {
+  const h = make(botCfg({ timed: { on: true, start: 0, quiet: 0, lines: 0, items: [{ text: 'Follow!' }] } }), { typeResult: () => ({ ok: false, busy: true, why: 'something is already typed in the chat box' }) });
+  const page = chatPage(h, 'twitch', 'me');
+  await page.status();
+  await page.arm();
+  await settle(100);
+  assert.strictEqual(h.typed.length, 1);
+  const st = h.store.session.botTimed.twitch;
+  assert.strictEqual(st.rot, 0, 'not counted as sent');
+  assert.ok(st.retryAt > Date.now());
+});
+
+test('chat bot: nothing is written with the extension off', async () => {
+  const h = make(botCfg({ replies: [VOICES], timed: { on: true, start: 0, lines: 0, quiet: 0, items: [{ text: 'x' }] } }, { enabled: false }));
+  const page = chatPage(h, 'rumble', 'popup 1');
+  await page.status();
+  await page.arm();
+  await page.say('viewer', '!voices');
+  assert.strictEqual(h.typed.length, 0);
+});
+
+test('chat bot: with the streamer on the ignore list their commands stay unanswered, their own bot line still counts as the bot\'s', async () => {
+  const h = make(botCfg({ replies: [VOICES], timed: { on: true, start: 0, lines: 0, quiet: 0, items: [{ text: 'Follow!' }] } }, { ignoredNames: 'Streamer' }));
+  const page = chatPage(h, 'twitch', 'me');
+  await page.status();
+  await page.arm();
+  await settle(100);
+  await page.say('Streamer', '!voices');
+  assert.deepStrictEqual(typedTexts(h), ['Follow!'], 'not answered');
+  await page.say('Streamer', 'Follow!');
+  await settle(100);
+  assert.strictEqual(h.store.session.botTimed.twitch.own, true, 'the timer knows the last line is its own');
+  await page.say('Nightbot_viewer', 'hi');
+  await settle(100);
+  assert.strictEqual(h.store.session.botTimed.twitch.own, false);
+});
+
+test('chat bot: a chat that was never touched is ticked', async () => {
+  const h = make(botCfg({ replies: [VOICES] }));
+  const page = chatPage(h, 'rumble', 'popup 9');
+  await page.status();
+  await page.say('viewer', '!voices');
+  assert.deepStrictEqual(typedTexts(h), ['Voices: !paul, !dwarf']);
+});
+
+test('chat bot: a reply that met a locked send button is tried again a second later', async () => {
+  let calls = 0;
+  const h = make(botCfg({ replies: [VOICES] }), { typeResult: () => (++calls === 1 ? { ok: false, locked: true, why: 'the send button is locked (slow mode?)' } : { ok: true }) });
+  const page = chatPage(h, 'rumble', 'popup 1');
+  await page.status();
+  await page.say('viewer', '!voices');
+  assert.strictEqual(h.typed.length, 1);
+  await settle(1200);
+  assert.strictEqual(h.typed.length, 2);
+});
+
+test('chat bot: a timed message that met a locked send button comes back after a second, not after its interval', async () => {
+  let calls = 0;
+  const h = make(botCfg({ timed: { on: true, every: 10, start: 0, quiet: 0, lines: 0, items: [{ text: 'Follow!' }, { text: 'Discord!' }] } }),
+    { typeResult: () => (++calls === 1 ? { ok: false, locked: true, why: 'the send button is locked (slow mode?)' } : { ok: true }) });
+  const page = chatPage(h, 'rumble', 'popup 1');
+  await page.status();
+  await settle(100);
+  assert.deepStrictEqual(typedTexts(h), ['Follow!']);
+  await settle(1300);
+  assert.deepStrictEqual(typedTexts(h), ['Follow!', 'Follow!'], 'the same message, once more');
+  await settle(1300);
+  assert.strictEqual(h.typed.length, 2, 'and then nothing until the next turn');
+});
+
+test('a hidden chat page is woken by the background script after the time it asks for', async () => {
+  const h = make({});
+  const started = Date.now();
+  const res = await new Promise((r) => h.listener({ type: 'vswait', ms: 150 }, { id: 'x', tab: { id: 7 } }, r));
+  assert.strictEqual(res.ok, true);
+  assert.ok(Date.now() - started >= 140);
 });

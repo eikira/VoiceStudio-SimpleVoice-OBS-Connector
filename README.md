@@ -7,7 +7,7 @@ A Chrome and Firefox extension that **reads stream chat aloud with your own voic
     chat:  !voice hello everyone      ->  the voice linked to !voice says "hello everyone"
     chat:  :choppa:                   ->  the sound clip of the emote :choppa: plays (SimpleVoice OBS)
 
-Viewers type a command and some text. The extension picks up the messages that start with one of your commands, sends the text to VoiceStudio or SimpleVoice OBS on your own computer, and the voice plays in your stream through an OBS Browser Source. Every command has its own voice. Optionally it reads **every chat line**, and it can play **soundbites** (a sound clip per emote). By default everything else in chat is ignored.
+Viewers type a command and some text. The extension picks up the messages that start with one of your commands, sends the text to VoiceStudio or SimpleVoice OBS on your own computer, and the voice plays in your stream through an OBS Browser Source. Every command has its own voice. Optionally it reads **every chat line**, and it can play **soundbites** (a sound clip per emote). By default everything else in chat is ignored. It can also **answer chat commands** and post **timed messages** (see *Chat bot*).
 
 ## What you need
 
@@ -15,9 +15,9 @@ Viewers type a command and some text. The extension picks up the messages that s
 |---|---|
 | **Browser** | Chrome (other Chromium browsers should work, untested) or Firefox 128 or newer |
 | **OBS Studio** | any recent version (Browser Source) |
-| **Chat** | Twitch, YouTube, Rumble or Kick chat open in your browser (normal page or popout) |
+| **Chat** | Twitch, YouTube, Rumble or Kick chat open in your browser (normal page or popout); for the chat bot also logged in there |
 | **Speech, setup A** | **[VoiceStudio](https://voicestudio.sh)** plus the **[VoiceStudio OBS Connector Relay](https://github.com/eikira/VoiceStudio-OBS-Connector-Relay/releases/latest)**, version 0.1.5 or newer (0.2.0 for the role check, 0.2.5 recommended, needed for the chat overlay) |
-| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). version 1.1.0 or newer (1.2.0 for the OBS addresses and the role check, 1.2.5 recommended, needed for the chat overlay) |
+| **Speech, setup B** | **[SimpleVoice OBS](https://github.com/eikira/SimpleVoice-OBS/releases/latest)** (relay and voice engine in one program). version 1.1.0 or newer (1.2.0 for the OBS addresses and the role check, 1.2.5 recommended, needed for the chat overlay; 1.3.5 for shout-outs to new followers) |
 
 The extension refuses to work without a running relay (or SimpleVoice OBS): the popup shows a red notice and the icon a red "!".
 
@@ -27,25 +27,44 @@ The extension refuses to work without a running relay (or SimpleVoice OBS): the 
 2. Chrome: `chrome://extensions` -> **Developer mode** -> **Load unpacked** -> choose that folder (the one with `manifest.json`).
 3. Install and start the relay (setup A) or SimpleVoice OBS (setup B).
 
-**Firefox** installs permanently only through the Mozilla add-on page (signed); it then updates by itself. For a test, unzip `VoiceStudio-SimpleVoice-OBS-Connector-<version>-Firefox.zip`, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on...** -> `manifest.json`. A temporary add-on, and its settings, are removed when Firefox closes: export your settings first (Settings -> 8).
+**Firefox** installs permanently only through the Mozilla add-on page (signed); it then updates by itself. For a test, unzip `VoiceStudio-SimpleVoice-OBS-Connector-<version>-Firefox.zip`, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on...** -> `manifest.json`. A temporary add-on, and its settings, are removed when Firefox closes: export your settings first (7. Updates + Backups -> Backup export).
 
 **Update:** download the new zip, unzip it over the old folder (or replace the old folder), then press **Reload** on the extension in `chrome://extensions`. Settings are kept as long as the folder is the same. Settings -> 7 shows when a new version exists and where the folder is. Nothing is installed automatically.
 
-**Coming from 0.1.1:** the folder name changed, so Chrome sees a new extension. Once: Settings -> Backup -> Export in the old one, load the new folder, then Import.
+**Coming from 0.1.1:** the folder name changed, so Chrome sees a new extension. Once: export the settings in the old one, load the new folder, then *7. Updates + Backups -> Recovery import*.
 
 ## The popup
 
-One row of five address buttons: **global**, Rumble, YouTube, Twitch, Kick. A click copies that OBS address. A tiny green chain on a button means an OBS page is connected to that address, a crossed chain means none is. With VoiceStudio only the global button is used. *Send test* and *Settings* are below.
+One row of five address buttons: **global**, Rumble, YouTube, Twitch, Kick. A click copies that OBS address. A tiny green chain on a button means an OBS page is connected to that address, a crossed chain means none is. With VoiceStudio only the global button is used. *Send test* and *Settings* are below. With the chat bot set up, the popup also lists the open chats with a tick box.
 
 ## Set up
 
 1. Click the extension icon -> **Settings**.
 2. **Pairing with Speechrelay** (top section, required): start the relay (VoiceStudio OBS Connector Relay for VoiceStudio, or SimpleVoice OBS). Its page shows a **secret** and a **pairing code** (the code also holds the relay's address). Paste one of them into the first line and click **Connect**. Everything below stays locked until the relay accepts the secret, and nothing is spoken before that. The extension can never read or reset the secret; *Forget secret* only removes it here. Which program makes the speech is chosen in the same section (**Detect** or the relay's own answer selects it).
 3. **1. OBS addresses:** in OBS add a Browser Source with an address shown there (it holds only an ID). With SimpleVoice OBS there is a **global** address (all platforms) and one per platform (Rumble, YouTube, Twitch, Kick); with VoiceStudio there is one address. *Refresh* asks the relay again; the last list is kept. *New ID* asks the relay for a new address (the old one stops working; paste the new one into OBS again). Do not tick "Shutdown source when not visible".
-4. **3. Commands and voices:** **Load voices**, add a command (up to 8 characters, the `!` is added for you) and pick a voice. **Test** plays a sample in OBS. After switching program, load the voices again. Each program keeps its own commands and voices.
+4. **3. Commands and voices**, tab **Voices:** **Load voices**, press **+ Add voice command** (up to 8 characters, the `!` is added for you) and pick a voice. **Test** plays a sample in OBS. After switching program, load the voices again. Each program keeps its own commands and voices.
 5. **Save**, open your chat (open tabs are picked up automatically) and use the popup's **Send test**.
 
 The relay and SimpleVoice OBS are separate: the standalone relay serves VoiceStudio only, SimpleVoice OBS has its own relay, and both use port 8787, so only one runs at a time. The relay finds VoiceStudio itself (default `http://127.0.0.1:3900`, set on the relay). A relay on another computer: paste its pairing code (it sets the address) and allow the browser's permission question.
+
+## Chat bot: command replies, timed messages and shout-outs
+
+The extension can also **write into your chat**: answer commands, post messages on a timer and greet new followers, subscribers and gifters. It types into the chat box of your open chat page and presses send, so it writes under the account you are logged in with there. No platform key and no bot account.
+
+- **The chat page must stay open** and you must be logged in there. Close it and nothing is written.
+- **Every open chat is ticked:** once a reply or timed messages are set up, the popup and the two tabs list the open chats. **Untick a chat that is not yours** (a stream you only watch), or the bot answers there and posts its timed messages there, under your account. Twitch and Kick remember an untick; YouTube and Rumble give every stream a new chat.
+- **The chat tab does not have to be in front.** It must stay open; while the extension reads a chat, that page is told it is visible, so it goes on showing new lines. A page with a video keeps playing it as if you were watching; a chat popout avoids that. If your browser unloads tabs to save memory, follow *Keep your chat awake* on the two tabs (Chrome, Edge, Firefox).
+- **Command replies** (*3. Commands and voices -> Commands*): up to 20, each with up to three commands such as `!voices` or `!good morning` (at most 30 characters, spaces allowed, not the same as a voice command), who may use it, and on which platforms. The answer goes to the chat the command came from.
+- **Without the "!":** untick *with !* and the reply answers plain words such as `hello`, but only when the whole message is that command (capitals and a "!" or "." at the end do not matter). "hello Mike" gets no answer.
+- **Timed messages** (tab next to it): up to 20 texts. One shared interval (5 to 60 minutes; a message can have its own), only after some new chat lines and a quiet moment, at most so many per hour, in list order or random. They wait while the last chat line is the bot's own. Each platform gets one copy: with two ticked chats of one platform open, the one that reported last, so untick the ones that are not yours.
+- **Shout-outs** (tab next to it): your own line for a new **follower**, **subscriber** and **gifted subs** (`{count}` = how many). Subscriptions and gifts are seen in the chat (Rumble, YouTube, Twitch notices) and answered in that chat. Follows never show in a chat: they come from **SimpleVoice OBS 1.3.5** with the platform connected there (Rumble API key, Twitch, Kick), asked every 3 seconds while a chat is open; the VoiceStudio relay has none. *Collect for ... seconds* (off to begin with) names everybody of that time in one line instead of one line each. All shout-outs are off until you tick *On*.
+- **Text:** one chat holds at most 190 characters. `{voices}` is replaced by your voice commands (`!paul, !dwarf`), without those ticked *Hide from {voices}* on the tab *Voices*; a long list is split into several chats (at most 10) without cutting a command. `{user}` (replies and shout-outs) is the viewer as a mention, `@name`, so the chat site highlights it: Rumble names get the "@", YouTube names already have it, and `@{user}` never gives a second one. A text cannot start with `/` or `.`, so it never runs a command of the chat site.
+- **Links:** a spoken text says "link" for an address. Tick *Read links in full* and the voice reads it out: `www.example.org/shop` becomes "double u double u double u dot example dot org slash shop", every sign of an address by its name; *Also read "https://"* adds the start, which is left out otherwise.
+- **For each text:** keep it out of the chat overlay, speak it aloud (with its own voice, else the shared voice of its tab: replies on the Commands tab, timed messages on theirs; else the Read all chat voice, else your first command voice; each program keeps its own voices), `{voices}` with or without commas, or **Send now** to try it. The voice does not say "!" before a command, and says the "@" (as in `@{user}`) only when *The voice says the @* is ticked; the chat and the overlay always show it. A reply can also keep the viewer's command line out of the overlay and not read it.
+- The bot's own lines are never taken as commands, never read by *Read all chat*, and not counted for the emoji overlay or the credits.
+- **Spamguard** (*6. Behavior + Spamguard*, tab *Chat bot*): cooldown per viewer (30 s) and per command (15 s; the commands of one reply share it), at most 6 replies a minute, and the same reply to the same viewer at most twice in 5 minutes, each counted per platform. All can be changed. **The channel owner** (Rumble: by the owner badge; elsewhere only when the platform is connected in the relay) and the names in *Never slowed down by the spam guard* skip the cooldowns and the repeat pause; the limit per minute counts for everybody, shout-outs included (a shout-out over the limit waits for a free place). A listed name gets no other rights.
+- It does not type over something you are writing in that box, and it waits for a locked send button: a line that could not be sent is tried again every second (a reply up to 10 times, a timed message up to 15 times). If the chat does not take a line (slow mode, followers only), the popup says why.
+- No new relay or SimpleVoice OBS version is needed.
 
 ## Emoji overlay
 
@@ -84,8 +103,12 @@ Order: rants and Super Chats (biggest first), gifted subs (most first), new subs
 - **Chat controls (pin, unpin, delete):** copy the **Chat controls** address from section 1 into OBS under *Docks -> Custom Browser Docks*, or open it in a browser tab, on any PC in the relay's own network (also the one that runs it). The address holds a **control key**; **New key** (next to it) replaces it and the old address stops working. Copy the address again after **New ID** or **New key**, and click Save first. It lists the chat lines that arrive while it is open. A message you pin stays until you unpin it, then it is back in the chat. Delete removes it from your overlay only, not from the platform. Viewers never see the controls.
 - **Links:** anything starting with http://, https:// or www. shows as **[Link]**, except from those who may post links: mods and the channel owner (default), a donation range with *May post links*, or everyone. *No links from anybody* beats all of these (*Look -> Links*). A bare address such as example.com still shows. The voice says "link" instead of the address.
 - **Removed messages:** a message a moderator deletes also leaves the overlay. You delete it in the platform's own chat (on Rumble: the three dots on the message). **Clear overlay** empties the screen.
-- **Test:** *Send test line* and *Send test donation* send made-up, always different lines. They follow the rules under *6. Behavior*: nothing is sent while the extension is switched off, and they are cut to *Max characters per message*.
-- **Length:** *6. Behavior -> Max characters per message* (default 190) is the longest a message is ever shown or spoken, donations and test lines included. A cut message on the overlay ends in "…"; an emote counts with the length of its name. The name, the amount and the words that introduce a donation are not counted. The field also works without a voice program.
+- **Test:** *Send test line* and *Send test donation* send made-up, always different lines. They follow the rules under *6. Behavior + Spamguard*: nothing is sent while the extension is switched off, and they are cut to *Max characters per message*.
+- **Length:** *6. Behavior + Spamguard -> General -> Max characters per message* (default 190) is the longest a message is ever shown or spoken, donations and test lines included. A cut message on the overlay ends in "…"; an emote counts with the length of its name. The name, the amount and the words that introduce a donation are not counted. The field also works without a voice program.
+
+## Spamguard: limits and names in one place
+
+*6. Behavior + Spamguard* holds everything that protects your stream, in tabs that say which section they belong to: **General** (extension on, max characters, the voice command not read), **Voices + Read all chat** (cooldown per viewer for voice commands, cooldown per chatter and most waiting lines of Read all chat), **Chat bot** (see above), **Soundbites + Emojis** (the clip waiting times, most emojis per message and per viewer, how long a viewer waits), **Names + words** (one list of **ignored names** for the whole extension and both programs, the blocked words, and the chat overlay's "Hide messages containing") and **Chat loader**. Settings saved by an older version bring their name lists (each program's and the Chatmaker's) into the one list.
 
 ## Who may use a voice or a soundbite
 
@@ -97,20 +120,20 @@ Levels above "everyone" are checked on Rumble, YouTube, Twitch and Kick. The cha
 
 A soundbite is a short sound clip (up to 15 seconds) for an emote written like `:choppa:`. Rumble writes its emotes this way; for the other sites type the emote name yourself.
 
-- **Emote loader (optional, top of *Add a soundbite*):** paste the address of a stream or its chat popout and click *Load emotes* (or *Open in a tab* when the site shows a security check) to list the emotes. Rumble also shows the channel name and the subscriber-only emotes (added as "Subscribers and above"); YouTube custom emoji are read from the chat page (written from other tools' experience, not yet tried on a real YouTube page).
+- **Emotes to choose from:** load the stream in *6. Behavior + Spamguard -> Chat loader* (see below), then pick the emote on *Add a soundbite*. Rumble also shows the channel name and the subscriber-only emotes (added as "Subscribers and above"); YouTube custom emoji are read from the chat page (written from other tools' experience, not yet tried on a real YouTube page).
 - **Add a soundbite:** pick or type the emote, choose a sound file (up to 50 MB, converted by SimpleVoice OBS), a volume, and send it. Adding an existing name replaces its sound.
 - **Manage:** *Load soundbites* lists them with play test, rename, remove (click twice) and the level. Adding and managing need the pairing secret; the buttons stay gray until it is saved.
-- **Spam protection:** the same clip plays at most once every 20 seconds, no matter who writes it, and a different clip waits 10 seconds after any clip. A clip that has to wait is skipped, the rest of the message stays. Both numbers can be changed or set to 0, which is not recommended.
+- **Limits** (*6. Behavior + Spamguard -> Soundbites + Emojis*): the same clip plays at most once every 20 seconds, no matter who writes it, and a different clip waits 10 seconds after any clip. A clip that has to wait is skipped, the rest of the message stays. Both numbers can be changed or set to 0, which is not recommended.
 - A message with several clips and text plays in the written order as one piece (at most 6 clips, 30 seconds).
 - With VoiceStudio there are no soundbites: section 4 is folded and unusable.
 
 ## Known emotes
 
-On Rumble the extension learns which picture belongs to which emote name, so it can read emotes in chat. Only names are kept, no pictures. The popup shows how many are known; **Clear** there clears nothing but opens *6. Behavior*, where they are listed by the channel that owns them ("Rumble, for every channel" for the site-wide ones). Tick channels (**Select all** / **Unselect all**) and press **Forget selected**, or press **Forget all emotes**, which asks first. Emotes learned by an earlier version show as "Channel unknown" until you load their stream again. A forgotten emote is learned again the next time you load a stream that has it; until then its soundbite does not play. Your soundbites are not touched.
+On Rumble the extension learns which picture belongs to which emote name, so it can read emotes in chat. Only names are kept, no pictures. The popup shows how many are known; **Clear** there clears nothing but opens *6. Behavior + Spamguard -> Chat loader*, where they are listed by the channel that owns them ("Rumble, for every channel" for the site-wide ones). Tick channels (**Select all** / **Unselect all**) and press **Forget selected**, or press **Forget all emotes**, which asks first. Emotes learned by an earlier version show as "Channel unknown" until you load their stream again. A forgotten emote is learned again the next time you load a stream that has it; until then its soundbite does not play. Your soundbites are not touched.
 
-## Chat structure loader and structure logger
+## Chat loader and structure logger
 
-*3. Commands and voices -> Chat structure loader* checks that a chat page still shows the name, the message and the roles where the extension reads them: *Load* reads the page source (Rumble only), *Open in a tab* looks at real chat rows (all four sites; the tab closes by itself). *Debug -> Structure logger* (tick box) writes down the same per platform over time, with anything unexpected marked; *Export* saves it as a text file, *Clear* empties it, and "Only the last 30 days" keeps it short. Neither changes who may use what, and no chat names are kept.
+*6. Behavior + Spamguard -> Chat loader* (section 3 has a link to it) takes one stream or chat address and does both checks: it lists the **emotes** of that channel for the soundbites (Rumble and YouTube) and checks that the chat page still shows the name, the message and the roles where the extension reads them. *Load* reads the page source (emotes of Rumble and YouTube, chat rows of Rumble only), *Open in a tab* looks at the real chat rows and reads the emotes there (all four sites; the tab closes by itself). *Debug -> Structure logger* (tick box) writes down the rows per platform over time, with anything unexpected marked; *Export* saves it as a text file, *Clear* empties it, and "Only the last 30 days" keeps it short. Neither changes who may use what, and no chat names are kept.
 
 ## Add a voice (SimpleVoice OBS, graphics card engine)
 
@@ -118,17 +141,18 @@ In section 3: send a recording of one clear speaker (3 to 10 seconds work best, 
 
 ## Read all chat (optional)
 
-Section 5. Every chat line is read, not only commands; lines starting with `!` stay commands. Choose one fixed voice, a random voice per message, or a random voice per chatter (kept for the session). Optionally say the chatter's name first ("Paul says: ...") with its own voice. Not read: links, lines of only emotes, unknown `!` lines (switchable), ignored names (bots) and lines with a blocked word. Protection: a cooldown per chatter and a limit of waiting lines. Everything typed in chat is spoken on your stream, so use the block lists and keep your platform's rules.
+Section 5. Every chat line is read, not only commands; lines starting with `!` stay commands. Choose one fixed voice, a random voice per message, or a random voice per chatter (kept for the session). Optionally say the chatter's name first ("Paul says: ...") with its own voice. Not read: links, lines of only emotes, unknown `!` lines (switchable here), ignored names (bots) and lines with a blocked word. Protection: a cooldown per chatter and a limit of waiting lines. The ignored names, blocked words, cooldown and limit are in *6. Behavior + Spamguard*. Everything typed in chat is spoken on your stream, so use the block lists and keep your platform's rules.
 
 ## Backup
 
-Chrome keeps the settings together with the extension: deleting the folder loses them. **Settings -> 8** exports everything (commands, voices, options, addresses and the OBS ID) to one file and imports it again. The pairing secret is never exported. The relays have their own backup (SimpleVoice OBS: page *Backup & restore*; the standalone relay: its settings page). Keep the file private.
+Chrome keeps the settings together with the extension: deleting the folder loses them. *7. Updates + Backups -> Backup export* saves everything (commands, voices, chat bot texts, options, addresses and the OBS ID) to one file; *Recovery import* loads it again (files of older versions too). The pairing secret is never exported, and neither is the list of ticked chats. The relays have their own backup (SimpleVoice OBS: page *Backup & restore*; the standalone relay: its settings page). Keep the file private.
 
 ## Privacy
 
 - Chat, commands and settings go only to your relay, VoiceStudio or SimpleVoice OBS, never to a server of mine.
-- **Update check:** at most once a day the extension asks `api.github.com` which release is newest (a public page; GitHub sees your IP address). Switch it off in Settings -> 7.
+- **Update check:** at most once a day the extension asks `api.github.com` which release is newest (a public page; GitHub sees your IP address). Switch it off in *7. Updates + Backups*.
 - Only messages starting with `!` (or holding a soundbite emote) are looked at, unless *Read all chat* is on.
+- The chat bot is the only part that writes into a chat: your own texts, in the open chats you have not unticked. For its spam guard, the names of viewers who used a command are kept until the browser closes.
 - Access: the four chat sites and `127.0.0.1` / `localhost`. A relay on another computer is contacted only after you allow that address. The pairing secret goes only to your relay.
 
 ## Troubleshooting
@@ -137,6 +161,7 @@ Chrome keeps the settings together with the extension: deleting the folder loses
 - **Relay "not reachable":** the address in Settings must match the relay's port (default 8787).
 - **Voices missing with SimpleVoice OBS:** the list depends on the running engine (own voices: graphics card engine; built-in voices: processor engine). Click *Load voices* again.
 - **Chat "not detected":** open your chat page; if it is open already, refresh it (F5).
+- **The chat bot does not write:** the chat page must be open with you logged in, the chat still ticked (popup or the Commands tab) and the extension enabled. After an update of the extension, reload the chat page. A refused line shows as the red line in the popup.
 - **Silence in OBS:** the Browser Source must be connected: in the popup the address button of the global address shows a green chain (crossed chain: no OBS page is connected to that address).
 - **A chat site changed its layout:** open an [issue](https://github.com/eikira/VoiceStudio-SimpleVoice-OBS-Connector/issues) and say which site.
 

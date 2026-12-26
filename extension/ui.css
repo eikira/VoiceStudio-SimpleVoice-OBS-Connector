@@ -11,7 +11,6 @@ label { display: block; font-weight: 600; margin: 10px 0 4px; }
 label.inline { display: flex; align-items: center; gap: 8px; font-weight: 500; margin: 8px 0; }
 input[type=text], input[type=password], input[type=number], select { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
 input[readonly] { opacity: .9; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .note { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
 .engNow { color: var(--good); font-size: 12.5px; margin: 0 0 8px; }
 .row-line { display: flex; gap: 8px; align-items: center; }
@@ -24,18 +23,53 @@ button.small { padding: 4px 9px; font-size: 12.5px; }
 .good { color: var(--good); }
 .bad { color: var(--bad); }
 .muted { color: var(--muted); }
-.mappings .head, .mappings .row { display: grid; grid-template-columns: 1fr 1.3fr 1.5fr auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+.mappings .head, .mappings .row { display: grid; grid-template-columns: 1fr 1.3fr 1.5fr 5.2em 5.8em; gap: 6px; align-items: center; margin-bottom: 6px; }
 .mappings .head { color: var(--muted); font-size: 12px; font-weight: 600; }
 .mappings .actions { display: flex; gap: 4px; }
+.mappings .unlist { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; font-weight: 500; }
+.mappings .unlist span { display: none; }
 .rowStatus { grid-column: 1 / -1; font-size: 12px; margin: -2px 0 4px; }
 .picker { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .picker select, .picker input { width: 100%; }
 .cmd { display: flex; align-items: stretch; min-width: 0; }
+.botOpen { border: 2px solid var(--warn); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 0 0 12px; }
+.botChats { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; }
+.botCard { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 12px; }
+.botCard label.inline { margin: 4px 0; }
+.botHead { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 8px; }
+.botHead > label.inline { margin: 0; }
+.botWords { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; }
+.botWords .cmd { flex: 1; min-width: 130px; }
+.botHead .row-line input { width: 5em; }
+.botText textarea { min-height: 62px; resize: vertical; }
+textarea.over { border-color: var(--bad); }
+.botCount { font-size: 12px; color: var(--muted); }
+.botCount.bad { color: var(--bad); }
+.botPreview { font-size: 12.5px; margin: 4px 0; }
+.botLine { border-left: 2px solid var(--line); padding-left: 8px; margin: 2px 0; overflow-wrap: anywhere; }
+.botLabel { white-space: nowrap; }
+.botVoiceRow { margin: 2px 0 4px 26px; }
+.botVoicePick { flex: 1; min-width: 0; }
+.botCard label.inline.indent { margin-left: 26px; }
+.botCollect { flex-wrap: wrap; margin: 4px 0; }
+.botCollect label.inline { margin: 0; }
+.botCollect input[type=number] { width: 6em; }
+.botCard > .note { margin: 0 0 6px; }
+.botVoicePick .picker { display: flex; gap: 6px; }
+.botVoicePick .picker > * { flex: 1; min-width: 0; }
+.botPlats { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 13px; }
+.botPlats label.inline { margin: 0; }
+.botGrid { display: grid; grid-template-columns: minmax(0, 1fr) 11em; gap: 6px 12px; align-items: center; margin: 10px 0; }
+.botGrid label { margin: 0; font-weight: 500; }
 .cmd .bang { display: flex; align-items: center; padding: 0 7px 0 10px; border: 1px solid var(--line); border-right: 0; border-radius: 6px 0 0 6px; color: var(--muted); font-weight: 700; }
 .cmd input { border-radius: 0 6px 6px 0; min-width: 0; }
+.botWords.plain .bang { display: none; }
+.botWords.plain .cmd input { border-radius: 6px; }
+.guide { color: var(--muted); font-size: 12.5px; margin: 6px 0; padding-left: 20px; }
+.guide li { margin: 3px 0; }
 input.over { border-color: var(--bad); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-@media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } .mappings .head { display: none; } .mappings .row { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 640px) { .mappings .head { display: none; } .mappings .row { grid-template-columns: 1fr 1fr; } .mappings .unlist { justify-content: flex-start; } .mappings .unlist span { display: inline; } }
 
 /* popup */
 body.popup { width: 340px; padding: 14px; background: var(--bg); }
@@ -71,6 +105,7 @@ body:not(.sv) .svOnly { display: none !important; }
 /* help texts that differ between Firefox and Chrome (options.js sets "ff" on <html> in Firefox) */
 html.ff .crOnly { display: none !important; }
 html:not(.ff) .ffOnly { display: none !important; }
+html.edge .notEdge, html:not(.edge) .edgeOnly { display: none !important; }
 
 .mappings select.who { width: 100%; }
 
@@ -135,6 +170,10 @@ nav.side #theme { font-size: 12.5px; align-self: flex-start; margin: 12px 8px 0;
 .tabs a { border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; padding: 9px 14px; color: var(--muted); font-weight: 600; text-decoration: none; }
 .tabs a:hover { color: var(--text); border-bottom-color: var(--line); }
 .tabs a.on { color: var(--accent); border-bottom-color: var(--accent); }
+.tabs a.tabLink { font-weight: 500; margin-left: auto; }
+.pane > .from { font-size: 12.5px; color: var(--muted); margin: 0 0 12px; }
+.pane .sub3 { font-size: 14px; margin: 14px 0 4px; }
+.pane .sub3:first-of-type { margin-top: 4px; }
 .pane { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 14px; }
 .savebar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 12px 0; background: linear-gradient(transparent, var(--bg) 40%); }
 .savebar .status { margin: 0; }
